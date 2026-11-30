@@ -88,7 +88,7 @@ async function createEvent(visibility = "private") {
   expect(result.error).toBeNull();
   return z.uuid().parse(result.data);
 }
-async function subscribe(channel: RealtimeChannel, allowRejection = false) {
+async function subscribe(channel: RealtimeChannel) {
   channels.push(channel);
   await new Promise<void>((resolve, reject) => {
     const timeout = setTimeout(
@@ -96,10 +96,7 @@ async function subscribe(channel: RealtimeChannel, allowRejection = false) {
       10000,
     );
     channel.subscribe((status) => {
-      if (
-        status === "SUBSCRIBED" ||
-        (allowRejection && status === "CHANNEL_ERROR")
-      ) {
+      if (status === "SUBSCRIBED") {
         clearTimeout(timeout);
         resolve();
       } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
@@ -792,97 +789,62 @@ run(
         (await owner.from("event_details").select("*").eq("event_id", id)).data,
       ).toEqual([]);
     });
-    it(
-      "CAL-04 SCN-CAL-2 Realtime" +
-        " INSERT·UPDATE·DELETE 페이로드에 개인 내용이 없어요",
-      async () => {
-        const receivedTimes: unknown[] = [];
-        const receivedDetails: unknown[] = [];
-        const timeChannel = spouse
-          .channel(`canary-time-${randomUUID()}`)
-          .on(
-            "postgres_changes",
-            { event: "*", schema: "public", table: "events" },
-            (payload) => receivedTimes.push(payload),
-          );
-        await subscribe(timeChannel);
-        const detailChannel = spouse
-          .channel(`canary-detail-${randomUUID()}`)
-          .on(
-            "postgres_changes",
-            { event: "*", schema: "public", table: "event_details" },
-            (payload) => receivedDetails.push(payload),
-          );
-        await subscribe(detailChannel, true);
-        const id = await createEvent("shared");
-        requesterClient.mockResolvedValue(spouse);
-        expect((await getEvent(id))?.details?.title).toBe("CANARY_TITLE");
-        await vi.waitFor(() => expect(receivedTimes).toHaveLength(1), {
-          timeout: 10000,
+    it("CAL-04 SCN-CAL-2 가정 변경 신호에 개인 일정 내용이 없어요", async () => {
+      const id = await createEvent("shared");
+      const signals: unknown[] = [];
+      const channel = spouse
+        .channel(`family:${familyId}:changes`, { config: { private: true } })
+        .on("broadcast", { event: "change" }, ({ payload }) => {
+          signals.push(payload);
         });
-        expect(
-          (
-            await owner.rpc("save_event", {
-              ...saveArgs(),
-              event_id: id,
-              event_title: "CANARY_CHANGED",
-            })
-          ).error,
-        ).toBeNull();
-        await vi.waitFor(() => expect(receivedTimes).toHaveLength(2), {
-          timeout: 10000,
-        });
-        expect(receivedTimes[1]).toMatchObject({
-          new: { id, visibility: "private" },
-        });
-        expect(JSON.stringify(receivedTimes[1])).not.toMatch(
-          /CANARY|title|place|memo|category_id|remind_before/,
-        );
-        requesterClient.mockResolvedValue(spouse);
-        const hidden = (await listEvents()).find((event) => event.id === id);
-        expect(hidden?.details).toBeNull();
-        expect(hidden?.canEdit).toBe(false);
-        expect(await getEvent(id)).toBeNull();
-        const nested = await spouse
-          .from("events")
-          .select("*, event_details(*)")
-          .eq("id", id);
-        expect(nested.error).toBeNull();
-        expect(nested.data?.[0]?.event_details).toBeNull();
-        expect(
-          (await owner.rpc("delete_event", { event_id: id })).error,
-        ).toBeNull();
-        await vi.waitFor(() => expect(receivedTimes).toHaveLength(3), {
-          timeout: 10000,
-        });
-        requesterClient.mockResolvedValue(spouse);
-        expect((await listEvents()).some((event) => event.id === id)).toBe(
-          false,
-        );
-        const privateId = await createEvent();
-        await vi.waitFor(() => expect(receivedTimes).toHaveLength(4), {
-          timeout: 10000,
-        });
-        expect(receivedTimes[3]).toMatchObject({
-          new: { id: privateId, visibility: "private" },
-        });
-        expect(
-          (await owner.rpc("delete_event", { event_id: privateId })).error,
-        ).toBeNull();
-        await vi.waitFor(() => expect(receivedTimes).toHaveLength(5), {
-          timeout: 10000,
-        });
-        // Give an incorrectly published content stream time to arrive after the positive control.
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-        expect(receivedDetails).toEqual([]);
-        expect(JSON.stringify(receivedTimes)).not.toMatch(
-          /CANARY|title|place|memo|category_id|remind_before/,
-        );
-        await spouse.removeChannel(timeChannel);
-        await spouse.removeChannel(detailChannel);
-      },
-      40000,
-    );
+      await subscribe(channel);
+      requesterClient.mockResolvedValue(spouse);
+      expect((await getEvent(id))?.details?.title).toBe("CANARY_TITLE");
+      expect(
+        (
+          await owner.rpc("save_event", {
+            ...saveArgs(),
+            event_id: id,
+            event_title: "CANARY_CHANGED",
+          })
+        ).error,
+      ).toBeNull();
+      await vi.waitFor(() => expect(signals).toHaveLength(1), {
+        timeout: 10000,
+      });
+      requesterClient.mockResolvedValue(spouse);
+      const hidden = (await listEvents()).find((event) => event.id === id);
+      expect(hidden?.details).toBeNull();
+      expect(hidden?.canEdit).toBe(false);
+      expect(await getEvent(id)).toBeNull();
+      const nested = await spouse
+        .from("events")
+        .select("*, event_details(*)")
+        .eq("id", id);
+      expect(nested.error).toBeNull();
+      expect(nested.data?.[0]?.event_details).toBeNull();
+      expect(
+        (await owner.rpc("delete_event", { event_id: id })).error,
+      ).toBeNull();
+      await vi.waitFor(() => expect(signals).toHaveLength(2), {
+        timeout: 10000,
+      });
+      requesterClient.mockResolvedValue(spouse);
+      expect((await listEvents()).some((event) => event.id === id)).toBe(false);
+      const privateId = await createEvent();
+      await vi.waitFor(() => expect(signals).toHaveLength(3), {
+        timeout: 10000,
+      });
+      expect(
+        (await owner.rpc("delete_event", { event_id: privateId })).error,
+      ).toBeNull();
+      await vi.waitFor(() => expect(signals).toHaveLength(4), {
+        timeout: 10000,
+      });
+      for (const payload of signals)
+        expect(payload).toEqual({ topic: "events" });
+      await spouse.removeChannel(channel);
+    }, 40000);
     it("CAL-08 ACC-13 카테고리 삭제는 개인·공유 일정 모두 기타로 옮기고 기타를 보호해요", async () => {
       const created = await owner.rpc("save_event_category", {
         category_id: null,

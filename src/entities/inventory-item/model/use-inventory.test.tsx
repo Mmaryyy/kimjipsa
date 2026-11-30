@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
+import { ChangeConnection } from "@/shared/api/change-signals";
 import type { InventoryItem } from "../api/type";
 vi.mock("../api/api", () => ({
   fetchInventory: vi.fn(),
@@ -32,14 +33,18 @@ function deferred() {
   });
   return { promise, resolve, reject };
 }
-function setup(firstItem = item) {
+function setup(firstItem = item, connected: boolean | null = null) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   const second = { ...item, id: crypto.randomUUID(), name: "두부" };
   client.setQueryData(["inventory"], [firstItem, second]);
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    <QueryClientProvider client={client}>
+      <ChangeConnection.Provider value={connected}>
+        {children}
+      </ChangeConnection.Provider>
+    </QueryClientProvider>
   );
   const hook = renderHook(
     () => ({ actions: useInventoryActions(), inventory: useInventory() }),
@@ -49,6 +54,38 @@ function setup(firstItem = item) {
   return { ...hook, client, second, rows };
 }
 describe("INV-03 INV-15 SCN-INV-2 낙관적 수량 변경", () => {
+  it("공용 실시간 신호가 와도 요청이 끝날 때까지 수량을 유지해요", async () => {
+    const pending = deferred();
+    vi.mocked(mutateInventory).mockReset().mockReturnValueOnce(pending.promise);
+    const { result, rows, second, client, unmount } = setup(item, true);
+    const fetch = vi.mocked(fetchInventory).mockReset();
+    fetch.mockResolvedValue([item, second]);
+    let request!: Promise<unknown>;
+    await act(async () => {
+      request = result.current.actions.onChange({
+        action: "adjust",
+        id: item.id,
+        delta: 1,
+      });
+    });
+    await waitFor(() => expect(result.current.inventory.isEnabled).toBe(false));
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["inventory"] });
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(rows()[0]!.quantity).toBe(3);
+
+    fetch.mockResolvedValue([{ ...item, quantity: 3 }, second]);
+    await act(async () => {
+      pending.resolve(item.id);
+      await request;
+    });
+    await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    expect(rows()[0]!.quantity).toBe(3);
+    unmount();
+    client.clear();
+  });
+
   it("연속 입력 중 첫 요청이 실패해도 이후 입력과 다른 품목을 유지해요", async () => {
     const first = deferred();
     const next = deferred();

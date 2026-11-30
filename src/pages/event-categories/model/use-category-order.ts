@@ -1,4 +1,5 @@
 "use client";
+import { invalidateAfterChange } from "@/shared/api/change-signals";
 import { useCallback, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -29,6 +30,7 @@ export function useCategoryOrder(onSaved?: () => void) {
     setLocalCategories(categories);
   }, []);
   const mutation = useMutation({
+    mutationKey: categoryQueryKey,
     mutationFn: (move: Move) => reorderCategory(move.category, move.sortOrder),
     onMutate: async (move) => {
       await queryClient.cancelQueries({ queryKey: categoryQueryKey });
@@ -43,7 +45,7 @@ export function useCategoryOrder(onSaved?: () => void) {
     onSuccess: () => onSaved?.(),
     onSettled: async () => {
       try {
-        await queryClient.invalidateQueries({ queryKey: categoryQueryKey });
+        await invalidateAfterChange(queryClient, categoryQueryKey);
       } finally {
         saving.current = false;
         snapshot.current = null;

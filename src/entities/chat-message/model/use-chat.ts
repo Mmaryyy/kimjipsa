@@ -7,6 +7,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { ApiError, createBrowserSupabaseClient } from "@/shared/api";
+import { invalidateAfterChange } from "@/shared/api/change-signals";
 import { isMockDataEnabled } from "@/shared/config";
 import {
   fetchChat,
@@ -38,8 +39,8 @@ export function useChat(familyId: string | undefined, userId?: string | null) {
     const refresh = () => {
       void queryClient.invalidateQueries({ queryKey: ["chat", familyId] });
       void queryClient.invalidateQueries({ queryKey: ["ai-settings"] });
-      void queryClient.invalidateQueries({ queryKey: ["inventory"] });
-      void queryClient.invalidateQueries({ queryKey: ["events"] });
+      void invalidateAfterChange(queryClient, ["inventory"]);
+      void invalidateAfterChange(queryClient, ["events"]);
       void queryClient.invalidateQueries({ queryKey: ["cart"] });
       void queryClient.invalidateQueries({ queryKey: ["projects"] });
     };
@@ -79,8 +80,10 @@ export function useChatActions() {
   const client = useQueryClient();
   const refresh = async () => {
     await client.invalidateQueries({ queryKey: ["chat"] });
-    await client.invalidateQueries({ queryKey: ["inventory"] });
-    await client.invalidateQueries({ queryKey: ["events"] });
+    await Promise.all([
+      invalidateAfterChange(client, ["inventory"]),
+      invalidateAfterChange(client, ["events"]),
+    ]);
     await client.invalidateQueries({ queryKey: ["cart"] });
     await client.invalidateQueries({ queryKey: ["projects"] });
   };
@@ -94,8 +97,16 @@ export function useChatActions() {
       },
     }),
     cancel: useMutation({ mutationFn: cancelChat, onSuccess: refresh }),
-    actions: useMutation({ mutationFn: applyActions, onSuccess: refresh }),
-    receipt: useMutation({ mutationFn: applyReceipt, onSuccess: refresh }),
+    actions: useMutation({
+      mutationKey: ["chat-data"],
+      mutationFn: applyActions,
+      onSuccess: refresh,
+    }),
+    receipt: useMutation({
+      mutationKey: ["chat-data"],
+      mutationFn: applyReceipt,
+      onSuccess: refresh,
+    }),
   };
 }
 export function useAiSettings() {

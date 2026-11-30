@@ -15,6 +15,10 @@ import {
   mutateInventory,
   mutateInventoryMeta,
 } from "../api/api";
+import {
+  invalidateAfterChange,
+  useChangePolling,
+} from "@/shared/api/change-signals";
 import type { InventoryItem } from "../api/type";
 const inventoryKey = ["inventory"] as const;
 const changeKey = ["inventory-change"] as const;
@@ -28,8 +32,9 @@ export function useInventory() {
   const changing = useIsMutating({ mutationKey: changeKey }) > 0;
   return useQuery({
     ...inventoryQueryOptions,
+    // A refetch can overwrite quantity changes that are still pending.
     enabled: !changing,
-    refetchInterval: changing ? false : 30_000,
+    ...useChangePolling(30_000, changing),
   });
 }
 export const inventoryMetaQueryOptions = queryOptions({
@@ -40,7 +45,10 @@ export const inventoryMetaQueryOptions = queryOptions({
   retryOnMount: false,
 });
 export function useInventoryMeta() {
-  return useQuery({ ...inventoryMetaQueryOptions, refetchInterval: 30_000 });
+  return useQuery({
+    ...inventoryMetaQueryOptions,
+    ...useChangePolling(30_000),
+  });
 }
 type Change =
   | { action: "adjust" | "used-up"; id: string; delta?: number }
@@ -68,15 +76,17 @@ function publishChanges(client: QueryClient, id: string, journal: ItemChanges) {
 export function useInventoryActions() {
   const client = useQueryClient();
   const save = useMutation({
+    mutationKey: inventoryKey,
     mutationFn: mutateInventory,
-    onSuccess: () => client.invalidateQueries({ queryKey: inventoryKey }),
+    onSuccess: () => invalidateAfterChange(client, inventoryKey),
   });
   const meta = useMutation({
+    mutationKey: inventoryMetaQueryOptions.queryKey,
     mutationFn: mutateInventoryMeta,
     onSuccess: async () => {
       await Promise.all([
-        client.invalidateQueries({ queryKey: ["inventory-meta"] }),
-        client.invalidateQueries({ queryKey: inventoryKey }),
+        invalidateAfterChange(client, inventoryMetaQueryOptions.queryKey),
+        invalidateAfterChange(client, inventoryKey),
       ]);
     },
   });
@@ -115,7 +125,7 @@ export function useInventoryActions() {
           journals.get(client)?.delete(input.id);
       }
       if (client.isMutating({ mutationKey: changeKey }) === 1)
-        return client.invalidateQueries({ queryKey: inventoryKey });
+        return invalidateAfterChange(client, inventoryKey);
     },
   });
   const pendingIds = useMutationState({

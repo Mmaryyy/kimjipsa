@@ -20,6 +20,7 @@ import {
 } from "@/shared/config";
 import { SidebarNavigation } from "./sidebar-navigation";
 import BottomNavigation from "./bottom-navigation";
+import { ChangeSignalProvider } from "../providers/change-signal-provider";
 import { SplashScreen } from "./splash-screen";
 const MockDataToolbar =
   process.env.NODE_ENV === "development"
@@ -83,7 +84,7 @@ function AppShell({ children }: { children: ReactNode }) {
     shell
   ) : (
     <AccountGate splash={(leaving) => <SplashScreen leaving={leaving} />}>
-      {shell}
+      <ChangeSignalProvider>{shell}</ChangeSignalProvider>
     </AccountGate>
   );
 }

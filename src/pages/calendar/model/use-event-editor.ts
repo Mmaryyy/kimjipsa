@@ -1,4 +1,5 @@
 "use client";
+import { invalidateAfterChange } from "@/shared/api/change-signals";
 import { useCallback } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -10,14 +11,18 @@ import {
 export function useEventEditor(id: string | undefined, onSaved: () => void) {
   const queryClient = useQueryClient();
   const onSuccess = async () => {
-    await queryClient.invalidateQueries({ queryKey: eventQueryKey });
+    await invalidateAfterChange(queryClient, eventQueryKey, {
+      awaitRefetch: true,
+    });
     onSaved();
   };
   const save = useMutation({
+    mutationKey: eventQueryKey,
     mutationFn: (input: EventInput) => saveEvent(input, id),
     onSuccess,
   });
   const remove = useMutation({
+    mutationKey: eventQueryKey,
     mutationFn: (scope?: "single" | "following") => deleteEvent(id!, scope),
     onSuccess,
   });

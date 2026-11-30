@@ -11,7 +11,6 @@ declare
   shared_id uuid;
   private_id uuid;
   shared_before public.todos;
-  private_signal timestamptz;
 begin
   insert into auth.users(id) values (author_id), (spouse_id), (outsider_id);
   insert into public.users(id, provider, provider_user_id, display_name,
@@ -30,15 +29,11 @@ begin
   shared_id := public.write_todo(
     '{"action":"save","item":{"title":"택배 반품","due_on":"2026-11-20","visibility":"shared"}}'
   );
-  select changed_at into strict private_signal from public.todo_changes where family_id = household;
   private_id := public.write_todo(
     '{"action":"save","item":{"title":"개인 할 일","due_on":null,"visibility":"private"}}'
   );
   if not exists (select 1 from public.todos where id = private_id) then
     raise exception 'SCN-CAL-11: owner could not read private todo';
-  end if;
-  if (select changed_at from public.todo_changes where family_id = household) is distinct from private_signal then
-    raise exception 'SCN-CAL-11: private todo published a family signal';
   end if;
 
   perform set_config('request.jwt.claim.sub', spouse_id::text, true);
@@ -66,8 +61,7 @@ begin
   end;
 
   perform set_config('request.jwt.claim.sub', outsider_id::text, true);
-  if exists (select 1 from public.todos where family_id = household)
-    or exists (select 1 from public.todo_changes where family_id = household) then
+  if exists (select 1 from public.todos where family_id = household) then
     raise exception 'SCN-CAL-11: other household read todo data';
   end if;
   begin
