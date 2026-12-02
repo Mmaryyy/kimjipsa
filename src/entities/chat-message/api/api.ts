@@ -38,10 +38,13 @@ export function postChat(input: {
   attachmentIds: string[];
   clientRequestId: string;
 }) {
-  return request(chatRoutes.messages, { ...input, visibility: "private" });
+  return request<{ id: string }>(chatRoutes.messages, {
+    ...input,
+    visibility: "private",
+  });
 }
 export function retryChat(input: { id: string; clientRequestId: string }) {
-  return request(chatRoutes.retryRun(input.id), {
+  return request<{ id: string }>(chatRoutes.retryRun(input.id), {
     clientRequestId: input.clientRequestId,
   });
 }

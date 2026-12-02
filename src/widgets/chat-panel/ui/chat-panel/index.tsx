@@ -13,15 +13,17 @@ import {
   Text,
 } from "@/shared/ui";
 import { ChatComposer, useChatSend } from "@/features/chat-send";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useChat, useChatActions } from "@/entities/chat-message";
 
 import ChatHeader from "./Header";
 import ChatMessage from "./Message";
 import ChatMessages from "./Messages";
+import { ChatReplyAnnouncement } from "./Reply";
 import { useAccount } from "@/features/account";
 import { useChatClock } from "../../model/use-chat-clock";
 import { useChatNavigation } from "@/features/chat-navigation";
+import { useChatReply } from "../../model/use-chat-reply";
 import { useChatScroll } from "../../model/use-chat-scroll";
 import { useChatViewport } from "../../model/use-chat-viewport";
 
@@ -31,22 +33,45 @@ const ChatPanelConversation = () => {
     account.data?.membership?.familyId,
     account.data?.userId,
   );
-  const { cancel, retry } = useChatActions();
+  const [runId, setRunId] = useState<string>();
+  const { cancel, retry } = useChatActions(setRunId);
   const now = useChatClock();
   const chat =
     query.data &&
     (!query.data.expiresAt || Date.parse(query.data.expiresAt) > now)
       ? query.data
       : undefined;
-  const reply = useChatSend(chat?.sessionVersion ?? 1);
-  const choiceDisabled =
-    reply.send.isPending ||
-    reply.upload.isPending ||
-    query.isError ||
-    !chat ||
-    chat.runs.some(
-      (run) => run.status === "queued" || run.status === "running",
+  const reply = useChatSend(chat?.sessionVersion ?? 1, setRunId);
+  const sending = reply.send.isPending || retry.isPending;
+  const sendingSince = reply.send.isPending
+    ? reply.send.submittedAt
+    : retry.submittedAt;
+  const submittedAt =
+    runId && reply.send.data?.id === runId
+      ? reply.send.submittedAt
+      : runId && retry.data?.id === runId
+        ? retry.submittedAt
+        : undefined;
+  const { response, thinkingSince, streaming, visibleText, onSkipReply } =
+    useChatReply(
+      chat,
+      runId,
+      sending ? sendingSince || now : undefined,
+      submittedAt,
     );
+  const waiting = thinkingSince !== undefined;
+  const sendDisabled = sending || waiting || streaming;
+  const chatReply =
+    response || waiting
+      ? {
+          response,
+          text: visibleText,
+          streaming,
+          thinkingSince,
+        }
+      : undefined;
+  const choiceDisabled =
+    sendDisabled || reply.upload.isPending || query.isError || !chat;
   const onChoice = useCallback(
     (label: string) => {
       if (!choiceDisabled) reply.send.mutate(label);
@@ -56,8 +81,9 @@ const ChatPanelConversation = () => {
   const retryLock = useRef(false);
   const onRetry = useCallback(
     (id: string) => {
-      if (retryLock.current) return;
+      if (retryLock.current || sendDisabled) return;
       retryLock.current = true;
+      setRunId(undefined);
       cancel.reset();
       retry.mutate(
         { id, clientRequestId: crypto.randomUUID() },
@@ -68,7 +94,7 @@ const ChatPanelConversation = () => {
         },
       );
     },
-    [cancel, retry],
+    [cancel, retry, sendDisabled],
   );
   const { fetchNextPage } = query;
   const onLoadOlder = useCallback(
@@ -163,6 +189,10 @@ const ChatPanelConversation = () => {
         online={chat?.workerOnline}
         failed={query.isError && !query.isFetchNextPageError}
       />
+      <ChatReplyAnnouncement
+        waiting={waiting}
+        completed={streaming ? undefined : response}
+      />
 
       <Conversation className="min-h-0">
         <ConversationContent
@@ -228,6 +258,7 @@ const ChatPanelConversation = () => {
               <ChatMessages
                 key={chat.sessionVersion}
                 messages={chat.messages}
+                reply={chatReply}
                 name={chat.name}
                 displayName={account.data?.profile?.displayName ?? "사용자"}
               >
@@ -244,7 +275,7 @@ const ChatPanelConversation = () => {
                       proposal={run ? proposals.get(run.id) : undefined}
                       now={now}
                       cancelling={cancel.isPending}
-                      retrying={retry.isPending}
+                      retrying={sendDisabled}
                       canRetry={message.id === latestUserMessage?.id}
                       onRetry={onRetry}
                       onCancel={onCancel}
@@ -284,6 +315,8 @@ const ChatPanelConversation = () => {
           key={chat?.sessionVersion ?? "loading"}
           reply={reply}
           disabled={composerDisabled}
+          sendDisabled={sendDisabled}
+          onSkipReply={streaming ? onSkipReply : undefined}
         />
       </div>
     </>

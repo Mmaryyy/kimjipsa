@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import { postChat } from "@/entities/chat-message";
 import { useChatSend } from "./use-chat-send";
 vi.mock("@/entities/chat-message", () => ({
-  postChat: vi.fn(async () => undefined),
+  postChat: vi.fn(async () => ({ id: "run" })),
   uploadPhoto: vi.fn(),
 }));
 it("BOT-07 선택 라벨을 초안·첨부 없이 개인 메시지로 보내요", async () => {

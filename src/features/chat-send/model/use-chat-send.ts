@@ -3,7 +3,10 @@ import { useCallback, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { postChat, uploadPhoto } from "@/entities/chat-message";
 import { compressPhoto } from "./photo.utils";
-export function useChatSend(sessionVersion: number) {
+export function useChatSend(
+  sessionVersion: number,
+  onRunChange?: (id: string | undefined) => void,
+) {
   const [text, setText] = useState("");
   const [photos, setPhotos] = useState<string[]>([]);
   const [draftVersion, setDraftVersion] = useState(sessionVersion);
@@ -15,9 +18,10 @@ export function useChatSend(sessionVersion: number) {
   const requestId = useRef<string | null>(null);
   const client = useQueryClient();
   const send = useMutation({
+    onMutate: () => onRunChange?.(undefined),
     mutationFn: async (reply?: string) => {
       requestId.current ??= crypto.randomUUID();
-      await postChat({
+      return postChat({
         sessionVersion,
         text: reply ?? text,
         attachmentIds: reply === undefined ? photos : [],
@@ -28,7 +32,8 @@ export function useChatSend(sessionVersion: number) {
       requestId.current = null;
       return client.invalidateQueries({ queryKey: ["chat"] });
     },
-    onSuccess: async () => {
+    onSuccess: async (result) => {
+      onRunChange?.(result.id);
       setText("");
       setPhotos([]);
       requestId.current = null;

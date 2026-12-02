@@ -480,8 +480,9 @@ export async function mockChatCommand(operation: string, raw: unknown) {
       choices: [],
       awaiting_answer: false,
     });
+    const runId = randomUUID();
     state.chat.runs.push({
-      id: randomUUID(),
+      id: runId,
       input_message_id: id,
       created_at,
       status: "queued",
@@ -489,7 +490,7 @@ export async function mockChatCommand(operation: string, raw: unknown) {
       version: 1,
       error_code: null,
     });
-    return { data: { id } };
+    return { data: { id: runId } };
   }
   if (
     ["confirm-actions", "cancel-actions", "edit-actions"].includes(operation)

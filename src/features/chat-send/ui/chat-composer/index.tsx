@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, Paperclip, PlusIcon, X } from "lucide-react";
+import { ArrowUp, FastForward, Paperclip, PlusIcon, X } from "lucide-react";
 import {
   Button,
   Loader,
@@ -19,15 +19,27 @@ const maxPhotos = 4;
 interface Props {
   reply: ReturnType<typeof useChatSend>;
   disabled?: boolean;
+  sendDisabled?: boolean;
+  onSkipReply?: () => void;
 }
-const ChatComposer = ({ disabled = false, reply }: Props) => {
+const ChatComposer = ({
+  disabled = false,
+  sendDisabled = false,
+  onSkipReply,
+  reply,
+}: Props) => {
   const { text, photos, onText, onRemove, send, upload } = reply;
   const fileInput = useRef<HTMLInputElement>(null);
   const [photoLimitExceeded, setPhotoLimitExceeded] = useState(false);
   const pending = send.isPending || upload.isPending;
   const remainingPhotos = maxPhotos - photos.length;
   const canAttach = !disabled && !pending && remainingPhotos > 0;
-  const canSend = !disabled && !pending && (!!text.trim() || photos.length > 0);
+  const canSend =
+    !disabled &&
+    !sendDisabled &&
+    !pending &&
+    (!!text.trim() || photos.length > 0);
+  const sendLabel = send.isPending ? "보내는 중" : "보내기";
   const error = send.error ?? upload.error;
   return (
     <PromptInput
@@ -126,13 +138,15 @@ const ChatComposer = ({ disabled = false, reply }: Props) => {
         </Button>
         <PromptInputSubmit
           data-od-id="chat-send"
-          aria-label={send.isPending ? "보내는 중" : "보내기"}
-          disabled={!canSend}
+          aria-label={onSkipReply ? "답변 전체 보기" : sendLabel}
+          type={onSkipReply ? "button" : "submit"}
+          disabled={!onSkipReply && !canSend}
+          onClick={onSkipReply}
           size="icon-sm"
         >
-          {pending ? (
-            <Loader />
-          ) : (
+          {!onSkipReply && pending && <Loader />}
+          {onSkipReply && <FastForward className="size-4" aria-hidden="true" />}
+          {!pending && !onSkipReply && (
             <ArrowUp className="size-4" aria-hidden="true" />
           )}
         </PromptInputSubmit>

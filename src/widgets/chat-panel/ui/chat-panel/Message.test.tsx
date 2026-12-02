@@ -214,24 +214,6 @@ vi.mock("@/features/account", () => ({
   useBotCharacter: () => ({ avatar: "/images/kimjipsa-avatar.png" }),
 }));
 
-it.each([
-  "queued",
-  "running",
-  "completed",
-  "failed",
-  "cancelled",
-  "unknown",
-] as const)(
-  "BOT-01 %s 상태 중 running에서만 집사 자리에 입력 중을 보여줘요",
-  (status) => {
-    render(<ChatMessage {...props} run={{ ...run, status }} />);
-    const typing = screen.queryByText("집사가 답을 쓰는 중");
-    if (status === "running") {
-      expect(typing).toBeInTheDocument();
-      expect(typing?.closest(".is-assistant")).toContainElement(typing);
-    } else expect(typing).not.toBeInTheDocument();
-  },
-);
 it.each(["cancelled", "failed", "unknown"] as const)(
   "BOT-01 %s 요청 재시도는 같은 버블을 유지하고 전송됨으로 돌아가요",
   (status) => {

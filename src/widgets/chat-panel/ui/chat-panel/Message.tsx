@@ -148,26 +148,6 @@ const ChatMessage = ({
         )}
       </div>
     </Message>
-    {run?.status === "running" && message.role === "user" && (
-      <Message from="assistant">
-        <div className="grid min-w-0 grid-cols-[48px_minmax(0,1fr)] gap-x-2">
-          <ChatAvatar />
-          <MessageContent className="min-h-12 justify-center">
-            <span>
-              <span className="sr-only">집사가 답을 쓰는 중</span>
-              <span
-                aria-hidden="true"
-                className="flex gap-1 text-muted-foreground"
-              >
-                <span className="size-1.5 rounded-full bg-current motion-safe:animate-bounce" />
-                <span className="size-1.5 rounded-full bg-current motion-safe:animate-bounce [animation-delay:150ms]" />
-                <span className="size-1.5 rounded-full bg-current motion-safe:animate-bounce [animation-delay:300ms]" />
-              </span>
-            </span>
-          </MessageContent>
-        </div>
-      </Message>
-    )}
     {(proposal || receipt) && (
       <Message from="assistant">
         <div className="grid min-w-0 grid-cols-[48px_minmax(0,1fr)] gap-x-2">

@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -163,10 +164,11 @@ it("BOT-01 첫 조회 뒤 입력창에 포커스하되 사용자가 옮긴 포�
   state.loading = true;
   const view = mount();
   openPanel();
-  expect(screen.getByRole("status")).toHaveTextContent(
+  const conversation = screen.getByLabelText("대화 내역");
+  expect(within(conversation).getByRole("status")).toHaveTextContent(
     "화면을 불러오고 있어요",
   );
-  expect(screen.getByLabelText("대화 내역")).toHaveFocus();
+  expect(conversation).toHaveFocus();
   state.loading = false;
   view.rerender(
     <ChatNavigationProvider>

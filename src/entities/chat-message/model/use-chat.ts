@@ -76,7 +76,7 @@ export function useChat(familyId: string | undefined, userId?: string | null) {
   );
   return { ...query, data };
 }
-export function useChatActions() {
+export function useChatActions(onRetryAccepted?: (id: string) => void) {
   const client = useQueryClient();
   const refresh = async () => {
     await client.invalidateQueries({ queryKey: ["chat"] });
@@ -90,7 +90,10 @@ export function useChatActions() {
   return {
     retry: useMutation({
       mutationFn: retryChat,
-      onSuccess: refresh,
+      onSuccess: (result) => {
+        onRetryAccepted?.(result.id);
+        return refresh();
+      },
       onError: async (error) => {
         if (error instanceof ApiError && error.code === "chat_expired")
           await client.invalidateQueries({ queryKey: ["chat"] });
