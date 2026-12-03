@@ -1,7 +1,7 @@
 "use client";
 
-import { createContext, useContext } from "react";
-import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import { createContext, useCallback, useContext } from "react";
+import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 
 export const ChangeConnection = createContext<boolean | null>(null);
 
@@ -16,23 +16,29 @@ export function useChangePolling(fallback: number | false, paused = false) {
   } as const;
 }
 
-export const pendingChangeQueries = new WeakMap<
-  QueryClient,
-  Map<string, number>
->();
+export interface PendingChangeAccess {
+  has(root: string): boolean;
+  consume(root: string): void;
+}
 
-export function invalidateAfterChange(
-  client: QueryClient,
-  queryKey: QueryKey,
-  { awaitRefetch = false } = {},
-) {
-  const root = queryKey[0];
-  const pending = pendingChangeQueries.get(client);
-  if (typeof root === "string" && pending?.has(root)) {
-    // An editor awaiting fresh data must refetch before its mutation settles.
-    if (!awaitRefetch)
-      return client.invalidateQueries({ queryKey, refetchType: "none" });
-    pending.delete(root);
-  }
-  return client.invalidateQueries({ queryKey });
+export const PendingChangeQueries = createContext<PendingChangeAccess | null>(
+  null,
+);
+
+export function useInvalidateAfterChange() {
+  const client = useQueryClient();
+  const pending = useContext(PendingChangeQueries);
+  return useCallback(
+    (queryKey: QueryKey, { awaitRefetch = false } = {}) => {
+      const root = queryKey[0];
+      if (typeof root === "string" && pending?.has(root)) {
+        // An editor awaiting fresh data must refetch before its mutation settles.
+        if (!awaitRefetch)
+          return client.invalidateQueries({ queryKey, refetchType: "none" });
+        pending.consume(root);
+      }
+      return client.invalidateQueries({ queryKey });
+    },
+    [client, pending],
+  );
 }

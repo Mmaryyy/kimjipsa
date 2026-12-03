@@ -4,10 +4,9 @@ import {
   queryOptions,
   useMutation,
   useQuery,
-  useQueryClient,
 } from "@tanstack/react-query";
 import {
-  invalidateAfterChange,
+  useInvalidateAfterChange,
   useChangePolling,
 } from "@/shared/api/change-signals";
 import {
@@ -81,11 +80,10 @@ export function useDdayDismissals() {
   });
 }
 export function useDismissDdayCard() {
-  const queryClient = useQueryClient();
+  const invalidateAfterChange = useInvalidateAfterChange();
   return useMutation({
     mutationKey: dismissalsQueryOptions.queryKey,
     mutationFn: dismissDdayCard,
-    onSuccess: () =>
-      invalidateAfterChange(queryClient, dismissalsQueryOptions.queryKey),
+    onSuccess: () => invalidateAfterChange(dismissalsQueryOptions.queryKey),
   });
 }

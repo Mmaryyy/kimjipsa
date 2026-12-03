@@ -16,7 +16,7 @@ import {
   mutateInventoryMeta,
 } from "../api/api";
 import {
-  invalidateAfterChange,
+  useInvalidateAfterChange,
   useChangePolling,
 } from "@/shared/api/change-signals";
 import type { InventoryItem } from "../api/type";
@@ -75,18 +75,19 @@ function publishChanges(client: QueryClient, id: string, journal: ItemChanges) {
 }
 export function useInventoryActions() {
   const client = useQueryClient();
+  const invalidateAfterChange = useInvalidateAfterChange();
   const save = useMutation({
     mutationKey: inventoryKey,
     mutationFn: mutateInventory,
-    onSuccess: () => invalidateAfterChange(client, inventoryKey),
+    onSuccess: () => invalidateAfterChange(inventoryKey),
   });
   const meta = useMutation({
     mutationKey: inventoryMetaQueryOptions.queryKey,
     mutationFn: mutateInventoryMeta,
     onSuccess: async () => {
       await Promise.all([
-        invalidateAfterChange(client, inventoryMetaQueryOptions.queryKey),
-        invalidateAfterChange(client, inventoryKey),
+        invalidateAfterChange(inventoryMetaQueryOptions.queryKey),
+        invalidateAfterChange(inventoryKey),
       ]);
     },
   });
@@ -125,7 +126,7 @@ export function useInventoryActions() {
           journals.get(client)?.delete(input.id);
       }
       if (client.isMutating({ mutationKey: changeKey }) === 1)
-        return invalidateAfterChange(client, inventoryKey);
+        return invalidateAfterChange(inventoryKey);
     },
   });
   const pendingIds = useMutationState({

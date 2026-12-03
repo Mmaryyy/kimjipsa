@@ -60,20 +60,38 @@ describe("P10 서버 오류 로그", () => {
     );
     expect(log.mock.calls.flat().join()).not.toContain("private@");
   });
-  it("PG 오류 코드는 메시지 없이 요청 id와 함께 남겨요", async () => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    const response = await handleRoute(
-      new Request("https://example.test/api/events"),
-      async () => {
-        throwDatabaseError({ code: "42703", message: "private column" });
-      },
-    );
-    expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({
-      databaseCode: "42703",
-      requestId: response.headers.get("X-Request-Id"),
-    });
-    expect(log.mock.calls.flat().join()).not.toContain("private column");
-  });
+  it.each([
+    ["42703", "42703"],
+    ["private code", undefined],
+  ])(
+    "검증된 PG 오류 코드만 서버 로그에 남겨요 (%s)",
+    async (code, databaseCode) => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      const response = await handleRoute(
+        new Request("https://example.test/api/events"),
+        async () => {
+          throwDatabaseError({ code, message: "private column" });
+        },
+      );
+      const entry = JSON.parse(log.mock.calls[0]![0] as string);
+      expect(entry).toMatchObject({
+        code: "database_error",
+        requestId: response.headers.get("X-Request-Id"),
+      });
+      expect(entry.databaseCode).toBe(databaseCode);
+      expect(log.mock.calls.flat().join()).not.toMatch(
+        /private column|private code/,
+      );
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({
+        ok: false,
+        error: {
+          code: "database_error",
+          message: "저장하거나 불러오지 못했어요. 다시 시도해 주세요.",
+        },
+      });
+    },
+  );
   it("입력 검증과 권한 오류는 기록하지 않아요", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     for (const error of [

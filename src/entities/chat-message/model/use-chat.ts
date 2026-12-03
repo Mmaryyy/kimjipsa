@@ -7,7 +7,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { ApiError, createBrowserSupabaseClient } from "@/shared/api";
-import { invalidateAfterChange } from "@/shared/api/change-signals";
+import { useInvalidateAfterChange } from "@/shared/api/change-signals";
 import { isMockDataEnabled } from "@/shared/config";
 import {
   fetchChat,
@@ -22,6 +22,7 @@ import {
 import { mergeChatPages } from "./chat.utils";
 export function useChat(familyId: string | undefined, userId?: string | null) {
   const queryClient = useQueryClient();
+  const invalidateAfterChange = useInvalidateAfterChange();
   const query = useInfiniteQuery({
     queryKey: ["chat", familyId, "private", userId, "pages"],
     queryFn: ({ pageParam, signal }) => fetchChat(pageParam, signal),
@@ -39,8 +40,8 @@ export function useChat(familyId: string | undefined, userId?: string | null) {
     const refresh = () => {
       void queryClient.invalidateQueries({ queryKey: ["chat", familyId] });
       void queryClient.invalidateQueries({ queryKey: ["ai-settings"] });
-      void invalidateAfterChange(queryClient, ["inventory"]);
-      void invalidateAfterChange(queryClient, ["events"]);
+      void invalidateAfterChange(["inventory"]);
+      void invalidateAfterChange(["events"]);
       void queryClient.invalidateQueries({ queryKey: ["cart"] });
       void queryClient.invalidateQueries({ queryKey: ["projects"] });
     };
@@ -63,7 +64,7 @@ export function useChat(familyId: string | undefined, userId?: string | null) {
       subscription.unsubscribe();
       void client.removeChannel(channel);
     };
-  }, [familyId, queryClient]);
+  }, [familyId, invalidateAfterChange, queryClient]);
   const { data: pagination, refetch } = query;
   useEffect(() => {
     const pages = pagination?.pages;
@@ -78,11 +79,12 @@ export function useChat(familyId: string | undefined, userId?: string | null) {
 }
 export function useChatActions(onRetryAccepted?: (id: string) => void) {
   const client = useQueryClient();
+  const invalidateAfterChange = useInvalidateAfterChange();
   const refresh = async () => {
     await client.invalidateQueries({ queryKey: ["chat"] });
     await Promise.all([
-      invalidateAfterChange(client, ["inventory"]),
-      invalidateAfterChange(client, ["events"]),
+      invalidateAfterChange(["inventory"]),
+      invalidateAfterChange(["events"]),
     ]);
     await client.invalidateQueries({ queryKey: ["cart"] });
     await client.invalidateQueries({ queryKey: ["projects"] });

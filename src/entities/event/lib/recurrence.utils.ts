@@ -16,7 +16,7 @@ export type RecurringDates = {
   recurrence?: Recurrence | null;
   recurrenceUntil?: string | null;
 };
-export type RecurrenceException<T> = {
+type RecurrenceException<T> = {
   originalDate: string;
   replacement: T | null;
 };

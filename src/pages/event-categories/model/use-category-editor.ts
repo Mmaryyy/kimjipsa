@@ -1,7 +1,7 @@
 "use client";
-import { invalidateAfterChange } from "@/shared/api/change-signals";
+import { useInvalidateAfterChange } from "@/shared/api/change-signals";
 import { useCallback } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import {
   saveCategory,
   deleteCategory,
@@ -11,12 +11,11 @@ import {
   type EventCategoryInput,
 } from "@/entities/event";
 export function useCategoryEditor(id: string | undefined, onSaved: () => void) {
-  const queryClient = useQueryClient();
+  const invalidateAfterChange = useInvalidateAfterChange();
   const onSuccess = async () => {
     await Promise.all(
       [categoryQueryKey, savedCategoryColorsQueryKey, eventQueryKey].map(
-        (key) =>
-          invalidateAfterChange(queryClient, key, { awaitRefetch: true }),
+        (key) => invalidateAfterChange(key, { awaitRefetch: true }),
       ),
     );
     onSaved();

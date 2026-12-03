@@ -1,7 +1,7 @@
 "use client";
-import { invalidateAfterChange } from "@/shared/api/change-signals";
+import { useInvalidateAfterChange } from "@/shared/api/change-signals";
 import { useCallback } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import {
   saveEvent,
   deleteEvent,
@@ -9,9 +9,9 @@ import {
   type EventInput,
 } from "@/entities/event";
 export function useEventEditor(id: string | undefined, onSaved: () => void) {
-  const queryClient = useQueryClient();
+  const invalidateAfterChange = useInvalidateAfterChange();
   const onSuccess = async () => {
-    await invalidateAfterChange(queryClient, eventQueryKey, {
+    await invalidateAfterChange(eventQueryKey, {
       awaitRefetch: true,
     });
     onSaved();

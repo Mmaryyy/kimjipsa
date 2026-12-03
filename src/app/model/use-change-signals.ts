@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { createBrowserSupabaseClient } from "@/shared/api";
-import { pendingChangeQueries } from "@/shared/api/change-signals";
+import type { PendingChangeAccess } from "@/shared/api/change-signals";
 
 const queriesByTopic = {
   events: ["events"],
@@ -52,6 +52,11 @@ let removal = Promise.resolve<unknown>(undefined);
 export function useChangeSignals(familyId?: string, userId?: string | null) {
   const queryClient = useQueryClient();
   const [connected, setConnected] = useState(false);
+  const activePending = useRef<PendingChangeAccess | null>(null);
+  const [pendingAccess] = useState<PendingChangeAccess>(() => ({
+    has: (root) => activePending.current?.has(root) ?? false,
+    consume: (root) => activePending.current?.consume(root),
+  }));
 
   useEffect(() => {
     if (!familyId || !userId) return;
@@ -117,7 +122,10 @@ export function useChangeSignals(familyId?: string, userId?: string | null) {
         if (event.type === "updated" && event.action.type !== "pending")
           flush();
       });
-    pendingChangeQueries.set(queryClient, pending);
+    activePending.current = {
+      has: (root) => pending.has(root),
+      consume: (root) => pending.delete(root),
+    };
 
     const reset = () => {
       generation++;
@@ -200,7 +208,7 @@ export function useChangeSignals(familyId?: string, userId?: string | null) {
       stopped = true;
       subscription.unsubscribe();
       unsubscribeMutations();
-      pendingChangeQueries.delete(queryClient);
+      activePending.current = null;
       window.removeEventListener("focus", recover);
       window.removeEventListener("online", goOnline);
       window.removeEventListener("offline", updateConnection);
@@ -209,5 +217,5 @@ export function useChangeSignals(familyId?: string, userId?: string | null) {
     };
   }, [familyId, queryClient, userId]);
 
-  return connected;
+  return { connected, pendingAccess };
 }

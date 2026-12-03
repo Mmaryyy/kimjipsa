@@ -5,7 +5,23 @@ import { ZodError } from "zod";
 import { ApiError } from "@/shared/api";
 import { captureException } from "@sentry/nextjs";
 import { sanitizeErrorRoute } from "@/shared/lib/error-monitoring";
-const databaseCodes = new WeakMap<Error, string>();
+
+class DatabaseError extends ApiError {
+  #databaseCode?: string;
+
+  constructor(databaseCode?: string) {
+    super(
+      "database_error",
+      "저장하거나 불러오지 못했어요. 다시 시도해 주세요.",
+      500,
+    );
+    this.#databaseCode = databaseCode;
+  }
+
+  get databaseCode() {
+    return this.#databaseCode;
+  }
+}
 
 export function throwDatabaseError(
   error: { message: string; code?: string } | null,
@@ -17,14 +33,9 @@ export function throwDatabaseError(
     const [status, message] = messages[code];
     throw new ApiError(code, message, status);
   }
-  const failure = new ApiError(
-    "database_error",
-    "저장하거나 불러오지 못했어요. 다시 시도해 주세요.",
-    500,
+  throw new DatabaseError(
+    error.code && /^[0-9A-Z]{5}$/.test(error.code) ? error.code : undefined,
   );
-  if (error.code && /^[0-9A-Z]{5}$/.test(error.code))
-    databaseCodes.set(failure, error.code);
-  throw failure;
 }
 export async function readJson(request: Request): Promise<unknown> {
   try {
@@ -84,7 +95,7 @@ export async function handleRoute<T>(
           message: "서버 요청 처리 실패",
           requestId,
           databaseCode:
-            error instanceof Error ? databaseCodes.get(error) : undefined,
+            error instanceof DatabaseError ? error.databaseCode : undefined,
           errorName:
             error instanceof Error &&
             [

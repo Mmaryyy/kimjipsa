@@ -31,7 +31,10 @@ vi.mock("next/dynamic", () => ({
     },
 }));
 vi.mock("../model/use-change-signals", () => ({
-  useChangeSignals: () => false,
+  useChangeSignals: () => ({
+    connected: false,
+    pendingAccess: { has: () => false, consume: () => {} },
+  }),
 }));
 vi.mock("@/widgets/chat-panel", () => ({ ChatPanel: () => null }));
 vi.mock("./sidebar-navigation", () => ({

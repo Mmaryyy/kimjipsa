@@ -11,7 +11,7 @@ export type LiquidTabMotion = {
   sy: number;
 };
 
-export type LiquidTabBounds = {
+type LiquidTabBounds = {
   step: number;
   max: number;
   left: number;

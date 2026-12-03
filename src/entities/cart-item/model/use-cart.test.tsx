@@ -1,7 +1,11 @@
 import type * as SharedApi from "@/shared/api";
 import type { ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  QueryObserver,
+} from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CartData, CartWriteResult } from "../api/type";
 const state = vi.hoisted(() => ({
@@ -231,7 +235,15 @@ describe("CART-03 CART-13 SCN-CART-1 즉시 반영과 실패 복구", () => {
           fail = reject;
         }),
     );
-    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const inventoryFetch = vi.fn(async () => []);
+    const observers = ["inventory", "inventory-meta"].map((root) =>
+      new QueryObserver(client, {
+        queryKey: [root],
+        queryFn: inventoryFetch,
+        initialData: [],
+        staleTime: Infinity,
+      }).subscribe(() => {}),
+    );
     const { result, unmount } = renderHook(() => useCartActions(), { wrapper });
     let pending!: Promise<unknown>;
     act(() => {
@@ -254,10 +266,8 @@ describe("CART-03 CART-13 SCN-CART-1 즉시 반영과 실패 복구", () => {
         checked: true,
       });
     });
-    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["inventory"] });
-    expect(invalidate).not.toHaveBeenCalledWith({
-      queryKey: ["inventory-meta"],
-    });
+    expect(inventoryFetch).not.toHaveBeenCalled();
+    observers.forEach((unsubscribe) => unsubscribe());
     unmount();
     client.clear();
   });

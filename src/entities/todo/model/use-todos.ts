@@ -1,9 +1,9 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
-  invalidateAfterChange,
   useChangePolling,
+  useInvalidateAfterChange,
 } from "@/shared/api/change-signals";
 import { fetchTodos, writeTodo } from "../api/api";
 
@@ -20,10 +20,10 @@ export function useTodos() {
 }
 
 export function useTodoWrite() {
-  const client = useQueryClient();
+  const invalidateAfterChange = useInvalidateAfterChange();
   return useMutation({
     mutationKey: key,
     mutationFn: writeTodo,
-    onSuccess: () => invalidateAfterChange(client, key),
+    onSuccess: () => invalidateAfterChange(key),
   });
 }

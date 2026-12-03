@@ -7,7 +7,10 @@ import {
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChangeSignals } from "./use-change-signals";
-import { invalidateAfterChange } from "@/shared/api/change-signals";
+import {
+  PendingChangeQueries,
+  useInvalidateAfterChange,
+} from "@/shared/api/change-signals";
 
 type Status = "SUBSCRIBED" | "TIMED_OUT" | "CLOSED" | "CHANNEL_ERROR";
 type AuthListener = (event: string, value: typeof session | null) => void;
@@ -67,6 +70,20 @@ async function setup() {
     ({ familyId }: { familyId?: string }) => useChangeSignals(familyId, "user"),
     { wrapper, initialProps: { familyId: "family" as string | undefined } },
   );
+  const { result: invalidator } = renderHook(useInvalidateAfterChange, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>
+        <PendingChangeQueries.Provider
+          value={hook.result.current.pendingAccess}
+        >
+          {children}
+        </PendingChangeQueries.Provider>
+      </QueryClientProvider>
+    ),
+  });
+  const invalidateAfterChange = (
+    ...args: Parameters<typeof invalidator.current>
+  ) => invalidator.current(...args);
   const auth = supabase.onAuthStateChange.mock.calls[0][0] as AuthListener;
   act(() => auth("INITIAL_SESSION", session));
   await elapse(0);
@@ -81,7 +98,16 @@ async function setup() {
       .map(([filter]) => filter)
       .filter((filter) => filter?.refetchType !== "none")
       .map((filter) => filter?.queryKey?.[0]);
-  return { auth, client, family, user, refetched, invalidate, ...hook };
+  return {
+    auth,
+    client,
+    invalidateAfterChange,
+    family,
+    user,
+    refetched,
+    invalidate,
+    ...hook,
+  };
 }
 
 beforeEach(() => {
@@ -133,7 +159,7 @@ describe("ADR-0024 RT2 CAL-04/18, SCN-CAL-2/11, INV-01, SCN-INV-1", () => {
   it.each(["success", "error"])(
     "저장이 %s 상태로 끝나면 대기 중인 신호를 한 번 조회해요",
     async (outcome) => {
-      const { client, user, refetched } = await setup();
+      const { client, user, refetched, invalidateAfterChange } = await setup();
       let settle!: () => void;
       const writing = client
         .getMutationCache()
@@ -146,7 +172,7 @@ describe("ADR-0024 RT2 CAL-04/18, SCN-CAL-2/11, INV-01, SCN-INV-1", () => {
                   ? resolve
                   : () => reject(new Error("저장 실패"));
             }),
-          onSuccess: () => invalidateAfterChange(client, ["todos"]),
+          onSuccess: () => invalidateAfterChange(["todos"]),
         })
         .execute(undefined)
         .catch(() => undefined);
@@ -179,7 +205,7 @@ describe("ADR-0024 RT2 CAL-04/18, SCN-CAL-2/11, INV-01, SCN-INV-1", () => {
   });
 
   it("일정 저장은 대기 중인 신호로 목록을 한 번 조회하고 완료를 기다려요", async () => {
-    const { client, user, refetched } = await setup();
+    const { client, user, refetched, invalidateAfterChange } = await setup();
     const queryKey = ["events", "range"] as const;
     let finishFetch!: (events: string[]) => void;
     const observer = new QueryObserver(client, {
@@ -197,7 +223,7 @@ describe("ADR-0024 RT2 CAL-04/18, SCN-CAL-2/11, INV-01, SCN-INV-1", () => {
         mutationKey: ["events"],
         mutationFn: async () => user.signal("events"),
         onSuccess: async () => {
-          await invalidateAfterChange(client, ["events"], {
+          await invalidateAfterChange(["events"], {
             awaitRefetch: true,
           });
           onSaved();
@@ -228,7 +254,7 @@ describe("ADR-0024 RT2 CAL-04/18, SCN-CAL-2/11, INV-01, SCN-INV-1", () => {
     expect(recovered).toContain("events");
     expect(recovered).toContain("dday-dismissals");
     expect(new Set(recovered).size).toBe(recovered.length);
-    expect(result.current).toBe(true);
+    expect(result.current.connected).toBe(true);
     invalidate.mockClear();
     act(() => {
       window.dispatchEvent(new Event("focus"));
@@ -239,11 +265,11 @@ describe("ADR-0024 RT2 CAL-04/18, SCN-CAL-2/11, INV-01, SCN-INV-1", () => {
     expect(refetched()).toEqual(recovered);
     invalidate.mockClear();
     act(() => user.status("CHANNEL_ERROR"));
-    expect(result.current).toBe(false);
+    expect(result.current.connected).toBe(false);
     act(() => user.status("SUBSCRIBED"));
     await elapse(300);
     expect(refetched()).toEqual(recovered);
-    expect(result.current).toBe(true);
+    expect(result.current.connected).toBe(true);
   });
 
   it.each(["로그아웃", "가정 탈퇴"])(

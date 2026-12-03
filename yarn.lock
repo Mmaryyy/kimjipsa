@@ -6548,6 +6548,7 @@ __metadata:
     lodash-es: "npm:4.18.1"
     lucide-react: "npm:1.57.0"
     next: "npm:16.4.6"
+    postcss: "npm:8.5.30"
     prettier: "npm:3.9.10"
     radix-ui: "npm:1.8.1"
     react: "npm:19.3.1"
@@ -7487,7 +7488,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"postcss@npm:^8.5.16, postcss@npm:^8.5.29":
+"postcss@npm:8.5.30, postcss@npm:^8.5.16, postcss@npm:^8.5.29":
   version: 8.5.30
   resolution: "postcss@npm:8.5.30"
   dependencies:
