@@ -1,12 +1,21 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { tz } from "@date-fns/tz";
-import { Check, Pencil, ThumbsDown, ThumbsUp } from "lucide-react";
+import {
+  Check,
+  ChevronRight,
+  ListChecks,
+  Pencil,
+  ThumbsDown,
+  ThumbsUp,
+} from "lucide-react";
 import {
   projectCandidates,
+  projectCandidateSummary,
   projectChoiceResult,
   projectChoiceRow,
   projectDeadlineDays,
@@ -29,6 +38,7 @@ import { ApiError } from "@/shared/api";
 import { cn, formatAmount } from "@/shared/lib";
 import {
   Button,
+  ConfirmDialog,
   EmptyState,
   ErrorState,
   List,
@@ -42,6 +52,7 @@ import {
 import ProjectBackLink from "../project-header";
 import ChoicePhoto from "../project-choices/ChoicePhoto";
 import ChoiceCards from "./ChoiceCards";
+import ChoiceRecipients from "./ChoiceRecipients";
 
 type View = "card" | "table";
 type Editor =
@@ -124,11 +135,27 @@ function ChoiceDetail({
   const [currentId, setCurrentId] = useState<string>();
   const [targetId, setTargetId] = useState<string>();
   const [editor, setEditor] = useState<Editor>();
-  const [undo, setUndo] = useState<{ at: string; title: string }>();
-  const { candidates, previousSelections } = projectCandidates(list, data);
+  const [undo, setUndo] = useState<{ at: string; title: string | null }>();
+  const [completionTaskId, setCompletionTaskId] = useState<string>();
+  const [notice, setNotice] = useState<string>();
+  const [recipientId, setRecipientId] = useState<string>();
+  const { candidates, previousSelections, source, people, assignedTo } =
+    projectCandidates(list, data);
   const active =
     candidates.find(({ item }) => item.id === currentId) ?? candidates[0];
   const result = projectChoiceResult(choice, data.listItems);
+  const quantityResult = result?.kind === "quantity";
+  const quantity = Boolean(list.quantity_list_id) || quantityResult;
+  const selected = candidates.filter(({ item }) => item.status === "selected");
+  const { estimate } = projectCandidateSummary(selected);
+  const unassigned = people.filter(({ id }) => !assignedTo.has(id)).length;
+  const recipientCandidate = candidates.find(
+    ({ item, status }) => item.id === recipientId && status === "selected",
+  );
+  const linkedTask = data.tasks.find(({ id }) => id === choice.task_id);
+  const completionTask = data.tasks.find(
+    ({ id }) => id === completionTaskId && id === choice.task_id,
+  );
   const opinion = choice.opinions.find(
     ({ user_id }) => user_id === viewer,
   )?.opinion;
@@ -159,6 +186,26 @@ function ChoiceDetail({
       ? data.photos.find(({ item_id }) => item_id === result.candidate.id)
       : undefined;
   const showPrice = candidates.some(({ item }) => item.price !== null);
+  const moneyColumns = list.columns.filter(({ type }) => type === "money");
+  const tableGroups = quantity
+    ? [
+        { label: "선택", rows: selected },
+        {
+          label: "후보",
+          rows: candidates.filter(
+            ({ item, status }) =>
+              item.status !== "selected" && status !== "excluded",
+          ),
+        },
+        {
+          label: "제외",
+          rows: candidates.filter(
+            ({ item, status }) =>
+              item.status !== "selected" && status === "excluded",
+          ),
+        },
+      ].filter(({ rows }) => rows.length > 0)
+    : [{ label: "", rows: candidates }];
   const decidedBy = data.members.find(
     ({ user_id }) => user_id === choice.decided_by,
   )?.display_name;
@@ -193,34 +240,41 @@ function ChoiceDetail({
   }
 
   async function finish() {
-    if (!active || choice.status !== "discussing" || list.quantity_list_id)
+    if (
+      choice.status !== "discussing" ||
+      (quantity ? selected.length === 0 : !active)
+    )
       return;
-    const candidate = active.item;
+    const candidate = quantity ? null : active?.item;
+    const candidateId = candidate?.id ?? null;
     try {
       await write.mutateAsync({
         action: "finish_choice",
         projectId,
         id,
-        candidateId: candidate.id,
+        candidateId,
       });
     } catch {
       return;
     }
-    const saved = cache
-      .getQueryData<ProjectDetail>(["projects", projectId])
-      ?.decisions.find((row) => row.id === id);
+    const updated = cache.getQueryData<ProjectDetail>(["projects", projectId]);
+    const saved = updated?.decisions.find((row) => row.id === id);
     setView("table");
     if (
       saved?.status === "decided" &&
-      saved.selected_candidate_id === candidate.id &&
+      saved.selected_candidate_id === candidateId &&
       saved.decided_at
     ) {
-      setUndo({ at: saved.decided_at, title: candidate.title });
+      setNotice(undefined);
+      setUndo({ at: saved.decided_at, title: candidate?.title ?? null });
+      const task = updated?.tasks.find((row) => row.id === saved.task_id);
+      setCompletionTaskId(task && task.status !== "done" ? task.id : undefined);
     }
     window.scrollTo({ top: 0 });
   }
 
   function reopen(expectedDecisionAt: string | null) {
+    const completed = linkedTask?.status === "done";
     const command: ProjectCommand = {
       action: "reopen_choice",
       projectId,
@@ -230,9 +284,26 @@ function ChoiceDetail({
     write.mutate(command, {
       onSuccess: () => {
         setUndo(undefined);
+        setCompletionTaskId(undefined);
+        setNotice(
+          completed
+            ? "고르기를 되돌렸어요. 할 일 완료는 그대로예요."
+            : undefined,
+        );
         if (active) showCandidate(active.item.id);
         else setView("card");
       },
+    });
+  }
+
+  function toggleSelection() {
+    if (!active || !quantity || result || write.isPending) return;
+    write.mutate({
+      action: "set_candidate_status",
+      projectId,
+      listId: list.id,
+      id: active.item.id,
+      status: active.item.status === "selected" ? "candidate" : "selected",
     });
   }
 
@@ -268,7 +339,31 @@ function ChoiceDetail({
       }}
     >
       <div className="mt-4 space-y-5">
-        {result && (
+        {linkedTask && (
+          <TextButton
+            asChild
+            tone="neutral"
+            size="touch"
+            className="w-full justify-start gap-2 text-left"
+          >
+            <Link
+              href={`/projects/${projectId}/tasks?task=${linkedTask.id}#prj-task-${linkedTask.id}`}
+            >
+              <ListChecks size={16} className="shrink-0" aria-hidden />
+              <span className="shrink-0 text-caption text-muted-foreground">
+                할 일
+              </span>
+              <span className="min-w-0 flex-1 truncate">
+                {linkedTask.title}
+              </span>
+              {linkedTask.status === "done" && (
+                <span className="text-caption">완료</span>
+              )}
+              <ChevronRight size={16} className="shrink-0" aria-hidden />
+            </Link>
+          </TextButton>
+        )}
+        {result && !quantityResult && (
           <section
             aria-label="정한 결과"
             className="flex flex-wrap items-center gap-3 rounded-control bg-fill-quaternary p-4"
@@ -289,9 +384,7 @@ function ChoiceDetail({
                   ? result.candidate.title
                   : result.kind === "legacy"
                     ? result.text
-                    : result.kind === "quantity"
-                      ? "답례품 정함"
-                      : "기존 결과 미기록"}
+                    : "기존 결과 미기록"}
               </p>
               {resultCaption && (
                 <p className="text-caption text-muted-foreground">
@@ -306,6 +399,93 @@ function ChoiceDetail({
             >
               다시 고르기
             </TextButton>
+          </section>
+        )}
+        {quantity && (
+          <section
+            aria-label={quantityResult ? "정한 결과" : "수량과 배정"}
+            className="space-y-1 rounded-control bg-fill-quaternary p-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <div className="min-w-0 flex-1">
+                {quantityResult ? (
+                  <p className="text-caption text-success-text">정함</p>
+                ) : (
+                  <p className="text-caption text-muted-foreground">
+                    선택한 후보 {selected.length}개 기준 예상 총액
+                  </p>
+                )}
+                <p className="break-keep wrap-anywhere text-title font-semibold tabular-nums">
+                  {estimate === null &&
+                  selected.some(
+                    ({ people, item }) =>
+                      people.length > 0 && item.price === null,
+                  )
+                    ? "가격 미정"
+                    : formatAmount(estimate ?? 0, amountFormat)}
+                </p>
+                {quantityResult && resultCaption && (
+                  <p className="text-caption text-muted-foreground">
+                    {resultCaption}
+                  </p>
+                )}
+              </div>
+              {quantityResult && (
+                <TextButton
+                  size="touch"
+                  disabled={write.isPending}
+                  onClick={() => reopen(choice.decided_at)}
+                >
+                  다시 고르기
+                </TextButton>
+              )}
+            </div>
+            {estimate !== null &&
+              selected.some(
+                ({ people, item }) => people.length > 0 && item.price === null,
+              ) && (
+                <p className="text-caption text-muted-foreground">
+                  가격 미정 후보가 있어요.
+                </p>
+              )}
+            {source ? (
+              <p className="text-caption text-muted-foreground">
+                {source.roster} › {source.tag} {people.length}명 중{" "}
+                {people.length - unassigned}명 배정
+              </p>
+            ) : (
+              <p className="text-caption text-muted-foreground">
+                수량 기준 명단 없음
+              </p>
+            )}
+            {unassigned > 0 && (
+              <p className="text-caption text-warning-text">
+                아직 정하지 않은 사람 {unassigned}명
+              </p>
+            )}
+            {result && selected.length > 0 && (
+              <ul className="mt-2 divide-y divide-border">
+                {selected.map(({ item, people, total }) => (
+                  <li
+                    key={item.id}
+                    className="flex flex-wrap items-baseline justify-between gap-2 py-2 text-body-sm"
+                  >
+                    <span className="min-w-0 flex-1 wrap-anywhere">
+                      {item.title}
+                      {people.length > 0
+                        ? ` · ${people.map(({ title }) => title).join(", ")}`
+                        : ""}
+                    </span>
+                    <span className="shrink-0 text-caption text-muted-foreground">
+                      {people.length}명
+                      {total !== null
+                        ? ` · ${formatAmount(total, amountFormat)}`
+                        : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         )}
         {choice.status === "on_hold" && (
@@ -368,6 +548,7 @@ function ChoiceDetail({
                 canEdit={!result}
                 onSelect={setCurrentId}
                 onEdit={(id) => setEditor({ kind: "candidate", id })}
+                onRecipients={source && !result ? setRecipientId : undefined}
               />
             ) : (
               <table className="w-full table-fixed border-collapse text-body-sm">
@@ -384,6 +565,15 @@ function ChoiceDetail({
                         가격
                       </th>
                     )}
+                    {moneyColumns.map(({ key, label }) => (
+                      <th
+                        key={key}
+                        scope="col"
+                        className="w-[18%] text-right font-medium wrap-anywhere"
+                      >
+                        {label}
+                      </th>
+                    ))}
                     <th scope="col" className="w-10 text-right">
                       <ThumbsUp
                         size={16}
@@ -400,70 +590,101 @@ function ChoiceDetail({
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border">
-                  {candidates.map(({ item, status, votes }) => {
-                    const photo = data.photos.find(
-                      ({ item_id }) => item_id === item.id,
-                    );
-                    const chosen = item.id === choice.selected_candidate_id;
-                    return (
-                      <tr
-                        key={item.id}
-                        className={chosen ? "font-semibold" : undefined}
-                      >
+                {tableGroups.map(({ label, rows }) => (
+                  <tbody key={label} className="divide-y divide-border">
+                    {label && (
+                      <tr>
                         <th
-                          scope="row"
-                          className={cn(
-                            "text-left",
-                            chosen ? "font-semibold" : "font-normal",
-                          )}
+                          scope="rowgroup"
+                          colSpan={3 + Number(showPrice) + moneyColumns.length}
+                          className="pt-3 pb-1 text-left text-caption font-semibold text-muted-foreground"
                         >
-                          <button
-                            type="button"
-                            onClick={() => showCandidate(item.id)}
-                            className="flex min-h-11 w-full items-center gap-2 py-2 text-left"
-                          >
-                            {photo && (
-                              <span className="relative size-8 shrink-0 overflow-hidden rounded-control">
-                                <ChoicePhoto
-                                  projectId={projectId}
-                                  photoId={photo.id}
-                                />
-                              </span>
-                            )}
-                            <span className="wrap-anywhere">
-                              {item.title}
-                              {chosen ? (
-                                <span className="ml-1 text-caption text-success-text">
-                                  정함
-                                </span>
-                              ) : (
-                                status === "excluded" && (
-                                  <span className="ml-1 text-caption text-muted-foreground">
-                                    제외
-                                  </span>
-                                )
-                              )}
-                            </span>
-                          </button>
+                          {label} {rows.length}
                         </th>
-                        {showPrice && (
-                          <td className="text-right tabular-nums wrap-anywhere">
-                            {item.price === null
-                              ? "—"
-                              : formatAmount(item.price, amountFormat)}
-                          </td>
-                        )}
-                        <td className="text-right tabular-nums">
-                          {votes.filter(({ vote }) => vote === "up").length}
-                        </td>
-                        <td className="text-right tabular-nums">
-                          {votes.filter(({ vote }) => vote === "down").length}
-                        </td>
                       </tr>
-                    );
-                  })}
-                </tbody>
+                    )}
+                    {rows.map(({ item, status, votes }) => {
+                      const photo = data.photos.find(
+                        ({ item_id }) => item_id === item.id,
+                      );
+                      const chosen =
+                        item.id === choice.selected_candidate_id ||
+                        (quantity &&
+                          Boolean(result) &&
+                          item.status === "selected");
+                      return (
+                        <tr
+                          key={item.id}
+                          className={chosen ? "font-semibold" : undefined}
+                        >
+                          <th
+                            scope="row"
+                            className={cn(
+                              "text-left",
+                              chosen ? "font-semibold" : "font-normal",
+                            )}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => showCandidate(item.id)}
+                              className="flex min-h-11 w-full items-center gap-2 py-2 text-left"
+                            >
+                              {photo && (
+                                <span className="relative size-8 shrink-0 overflow-hidden rounded-control">
+                                  <ChoicePhoto
+                                    projectId={projectId}
+                                    photoId={photo.id}
+                                  />
+                                </span>
+                              )}
+                              <span className="break-keep wrap-anywhere">
+                                {item.title}
+                                {chosen ? (
+                                  <span className="ml-1 text-caption text-success-text">
+                                    정함
+                                  </span>
+                                ) : (
+                                  status === "excluded" &&
+                                  label !== "제외" && (
+                                    <span className="ml-1 text-caption text-muted-foreground">
+                                      제외
+                                    </span>
+                                  )
+                                )}
+                              </span>
+                            </button>
+                          </th>
+                          {showPrice && (
+                            <td className="text-right tabular-nums wrap-anywhere">
+                              {item.price === null
+                                ? "—"
+                                : formatAmount(item.price, amountFormat)}
+                            </td>
+                          )}
+                          {moneyColumns.map(({ key }) => {
+                            const amount = item.values[key];
+                            return (
+                              <td
+                                key={key}
+                                className="text-right tabular-nums wrap-anywhere"
+                              >
+                                {typeof amount === "number"
+                                  ? formatAmount(amount, amountFormat)
+                                  : "—"}
+                              </td>
+                            );
+                          })}
+                          <td className="text-right tabular-nums">
+                            {votes.filter(({ vote }) => vote === "up").length}
+                          </td>
+                          <td className="text-right tabular-nums">
+                            {votes.filter(({ vote }) => vote === "down").length}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                ))}
               </table>
             )}
           </>
@@ -568,7 +789,32 @@ function ChoiceDetail({
             >
               <ThumbsUp size={20} aria-hidden />
             </Button>
-            {!list.quantity_list_id && (
+            {quantity ? (
+              <>
+                <Button
+                  variant={
+                    active.item.status === "selected" ? "gray" : "primary"
+                  }
+                  className="min-w-0 flex-1"
+                  disabled={
+                    write.isPending || choice.status !== "discussing" || !source
+                  }
+                  onClick={toggleSelection}
+                >
+                  {active.item.status === "selected" ? "선택 취소" : "선택하기"}
+                </Button>
+                {selected.length > 0 && (
+                  <Button
+                    variant="gray"
+                    className="shrink-0 px-3"
+                    disabled={write.isPending || choice.status !== "discussing"}
+                    onClick={() => void finish()}
+                  >
+                    다 정했어요
+                  </Button>
+                )}
+              </>
+            ) : (
               <Button
                 className="min-w-0 flex-1"
                 disabled={write.isPending || choice.status === "on_hold"}
@@ -582,7 +828,8 @@ function ChoiceDetail({
       )}
       {editor?.kind === "choice" && (
         <ChoiceEditor
-          projectId={projectId}
+          data={data}
+          list={list}
           choice={choice}
           onClose={() => setEditor(undefined)}
           onHold={
@@ -622,13 +869,69 @@ function ChoiceDetail({
           onSaved={showCandidate}
         />
       )}
-      {undo && (
+      {recipientCandidate && source && !result && (
+        <ChoiceRecipients
+          key={recipientCandidate.item.id}
+          projectId={projectId}
+          choiceId={id}
+          candidate={recipientCandidate}
+          people={people}
+          assignedTo={assignedTo}
+          sourceLabel={`${source.roster} › ${source.tag}`}
+          onClose={() => setRecipientId(undefined)}
+        />
+      )}
+      {completionTask && completionTask.status !== "done" && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !write.isPending) setCompletionTaskId(undefined);
+          }}
+          title="할 일도 완료로 바꿀까요?"
+          targetName={completionTask.title}
+          titleClassName="break-keep wrap-anywhere"
+          description="고른 뒤 남은 일이 있으면 그대로 두세요."
+          confirmLabel="완료로 바꾸기"
+          cancelLabel="그대로 두기"
+          destructive={false}
+          pending={write.isPending}
+          onConfirm={() =>
+            write.mutate(
+              {
+                action: "set_task_done",
+                projectId,
+                id: completionTask.id,
+                done: true,
+              },
+              { onSuccess: () => setCompletionTaskId(undefined) },
+            )
+          }
+        >
+          {write.isError && (
+            <p role="alert" className="text-destructive">
+              {write.error.message}
+            </p>
+          )}
+        </ConfirmDialog>
+      )}
+      {notice && (
+        <Toast
+          open
+          message={notice}
+          onOpenChange={(open) => {
+            if (!open) setNotice(undefined);
+          }}
+        />
+      )}
+      {undo && (!completionTask || completionTask.status === "done") && (
         <Toast
           open
           onOpenChange={(open) => {
             if (!open) setUndo(undefined);
           }}
-          message={`정한 후보 · ${undo.title}`}
+          message={
+            undo.title ? `정한 후보 · ${undo.title}` : "답례품을 정했어요."
+          }
           action={{ label: "되돌리기", onClick: () => reopen(undo.at) }}
         />
       )}

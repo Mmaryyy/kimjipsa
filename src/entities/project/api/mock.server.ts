@@ -487,6 +487,28 @@ export function writeProjectMock(
       const item = command.item;
       if (item.assignee_id && !members.includes(item.assignee_id))
         throw new ApiError("invalid_project", "담당자를 다시 선택해 주세요.");
+      const choice = command.choiceId
+        ? store.decisions.find(
+            (row) =>
+              row.id === command.choiceId &&
+              row.project_id === project_id &&
+              row.candidate_list_id,
+          )
+        : undefined;
+      if (
+        command.choiceId &&
+        (!choice ||
+          (choice.task_id && choice.task_id !== id) ||
+          !store.projects.some(
+            (project) =>
+              project.id === project_id &&
+              project.modules.includes("decisions"),
+          ))
+      )
+        throw new ApiError(
+          "invalid_project",
+          "연결할 고르기를 다시 선택해 주세요.",
+        );
       const previous = store.tasks.find((row) => row.id === id);
       const done = item.status === "done";
       save(store.tasks, {
@@ -502,6 +524,13 @@ export function writeProjectMock(
             : actor
           : null,
       });
+      if (command.choiceId !== undefined) {
+        for (const row of store.decisions) {
+          if (row.project_id === project_id && row.task_id === id)
+            row.task_id = null;
+        }
+        if (choice) choice.task_id = id;
+      }
       break;
     }
     case "set_task_done": {

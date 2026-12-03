@@ -20,6 +20,13 @@ type ListData = Pick<
   "lists" | "listItems" | "photos" | "candidateRecipients" | "candidateVotes"
 >;
 
+export const mockDeliveryFeeColumn = {
+  key: "00000000-0000-4000-8000-000000000001",
+  label: "배송비",
+  type: "money" as const,
+  options: [],
+};
+
 export function listFixtures(
   project_id: string,
   members: ProjectMember[],
@@ -70,12 +77,7 @@ export function listFixtures(
     type: "select",
     options: ["행사 3일 전", "행사 전날"],
   } as const;
-  const fee = {
-    key: randomUUID(),
-    label: "배송비",
-    type: "money",
-    options: [],
-  } as const;
+  const fee = mockDeliveryFeeColumn;
   const empty = {
     links: [],
     price: null,
@@ -318,6 +320,13 @@ export function removeMockListItems(store: ProjectStore, itemIds: Set<string>) {
   });
 }
 
+function clearCandidateSelections(store: ProjectStore, listId: string) {
+  for (const item of store.listItems) {
+    if (item.list_id === listId && item.status === "selected")
+      item.status = "candidate";
+  }
+}
+
 function clearIneligibleRecipients(store: ProjectStore, projectId: string) {
   const lists = store.lists.filter((list) => list.project_id === projectId);
   for (const list of lists) {
@@ -426,6 +435,8 @@ export function writeMockList(
           row.quantity_tag_key = null;
         }
       }
+      if (list.quantity_list_id && !item.quantity_list_id)
+        clearCandidateSelections(store, list.id);
       Object.assign(list, item);
       clearIneligibleRecipients(store, projectId);
       return list.id;
@@ -453,6 +464,7 @@ export function writeMockList(
     }
     case "disconnect_list_quantity":
       if (list?.kind !== "candidates") throw projectListNotFound();
+      if (list.quantity_list_id) clearCandidateSelections(store, list.id);
       list.quantity_list_id = null;
       list.quantity_tag_key = null;
       clearIneligibleRecipients(store, projectId);

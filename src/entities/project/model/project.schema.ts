@@ -242,6 +242,10 @@ export const projectChoiceCommand = z.discriminatedUnion("action", [
     action: z.literal("save_choice"),
     ...child,
     item: projectChoiceInput,
+    quantity: z
+      .object({ listId: projectId, tagKey: projectId })
+      .nullable()
+      .optional(),
   }),
   z.object({
     action: z.literal("finish_choice"),
@@ -257,6 +261,14 @@ export const projectChoiceCommand = z.discriminatedUnion("action", [
     action: z.literal("save_choice_opinion"),
     ...existing,
     item: z.object({ opinion: note.regex(/^[^\r\n]*$/) }),
+  }),
+  z.object({
+    action: z.literal("set_choice_recipients"),
+    ...existing,
+    candidateId: projectId,
+    personIds: z
+      .array(projectId)
+      .refine((ids) => new Set(ids).size === ids.length),
   }),
   z.object({
     action: z.literal("reopen_choice"),
@@ -354,7 +366,12 @@ export const projectCommand = z.discriminatedUnion("action", [
     item: milestoneInput,
   }),
   z.object({ action: z.literal("delete_milestone"), ...existing }),
-  z.object({ action: z.literal("save_task"), ...child, item: taskInput }),
+  z.object({
+    action: z.literal("save_task"),
+    ...child,
+    item: taskInput,
+    choiceId: projectId.nullable().optional(),
+  }),
   z.object({ action: z.literal("delete_task"), ...existing }),
   z.object({
     action: z.literal("set_task_done"),

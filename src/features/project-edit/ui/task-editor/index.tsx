@@ -1,6 +1,8 @@
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
+import Link from "next/link";
+import { z } from "zod";
 import {
   taskAssignees,
   taskInput,
@@ -10,13 +12,16 @@ import {
   type ProjectMember,
   type ProjectTask,
   type TaskInput,
+  type ProjectDecision,
 } from "@/entities/project";
-import { FormField, Select } from "@/shared/ui";
+import { FormField, Select, TextButton } from "@/shared/ui";
 import ProjectDateControl from "../project-date-control";
 import ProjectFormSheet from "../project-form-sheet";
 import { projectFormFieldStyles } from "../project-form-sheet/project-form.styles";
 
-const Field = FormField<TaskInput>;
+type TaskFields = TaskInput & { choiceId: string | null };
+const Field = FormField<TaskFields>;
+const taskFields = taskInput.safeExtend({ choiceId: z.uuid().nullable() });
 const statuses = taskStatuses.map((value) => ({
   value,
   label: taskStatusLabels[value],
@@ -27,29 +32,38 @@ function TaskEditor({
   areas,
   members,
   task,
+  choices,
   onClose,
 }: {
   projectId: string;
   areas: ProjectArea[];
   members: ProjectMember[];
   task?: ProjectTask;
+  choices?: ProjectDecision[];
   onClose: () => void;
 }) {
-  const form = useForm<TaskInput>({
-    resolver: zodResolver(taskInput),
-    defaultValues: task ?? {
-      title: "",
-      area_id: null,
-      assignee_kind: "unassigned",
-      assignee_id: null,
-      status: "todo",
-      starts_on: null,
-      due_on: null,
-      depends_note: "",
-      memo: "",
+  const initialChoiceId = task
+    ? (choices?.find(({ task_id }) => task_id === task.id)?.id ?? null)
+    : null;
+  const form = useForm<TaskFields>({
+    resolver: zodResolver(taskFields),
+    defaultValues: {
+      ...(task ?? {
+        title: "",
+        area_id: null,
+        assignee_kind: "unassigned",
+        assignee_id: null,
+        status: "todo",
+        starts_on: null,
+        due_on: null,
+        depends_note: "",
+        memo: "",
+      }),
+      choiceId: initialChoiceId,
     },
   });
   const kind = useWatch({ control: form.control, name: "assignee_kind" });
+  const choiceId = useWatch({ control: form.control, name: "choiceId" });
 
   return (
     <ProjectFormSheet
@@ -58,11 +72,13 @@ function TaskEditor({
       description="프로젝트에서 함께 관리할 할 일이에요."
       odId="prj-task-editor"
       onClose={onClose}
-      command={(item) => ({
+      command={({ choiceId, ...item }) => ({
         action: "save_task",
         id: task?.id,
         projectId,
         item,
+        choiceId:
+          choices && choiceId !== initialChoiceId ? choiceId : undefined,
       })}
       deletion={
         task && {
@@ -120,6 +136,27 @@ function TaskEditor({
         options={statuses}
         inputProps={{ variant: "default" }}
       />
+      {choices && (
+        <>
+          <Field
+            name="choiceId"
+            label="고르기 연결"
+            type="select"
+            noneLabel="연결 안 함"
+            inputProps={{ variant: "default" }}
+            options={choices
+              .filter(({ task_id }) => !task_id || task_id === task?.id)
+              .map(({ id, question }) => ({ value: id, label: question }))}
+          />
+          {task && !choiceId && !form.formState.isDirty && (
+            <TextButton asChild className="justify-self-start">
+              <Link href={`/projects/${projectId}/choices?task=${task.id}`}>
+                이 할 일에서 고르기 만들기
+              </Link>
+            </TextButton>
+          )}
+        </>
+      )}
       <div className={projectFormFieldStyles({ columns: 2 })}>
         <Field
           name="starts_on"

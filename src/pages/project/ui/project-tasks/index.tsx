@@ -1,5 +1,5 @@
 "use client";
-import { useState, type ComponentProps } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { Search } from "lucide-react";
 import {
   projectDeadlineDays,
@@ -8,6 +8,7 @@ import {
   taskStatuses,
   taskStatusLabels,
   type ProjectArea,
+  type ProjectDetail,
   useProject,
   useProjectWrite,
   type ProjectTask,
@@ -91,6 +92,8 @@ function TaskList({
   pending,
   onEdit,
   onToggleTask,
+  decisions,
+  listItems,
 }: {
   tasks: DatedTask[];
   areas: ProjectArea[];
@@ -98,33 +101,54 @@ function TaskList({
   pending: boolean;
   onEdit: (task: ProjectTask) => void;
   onToggleTask: (taskId: string, done: boolean) => void;
+  decisions: ProjectDetail["decisions"];
+  listItems: ProjectDetail["listItems"];
 }) {
   return (
     <List variant="divided">
-      {tasks.map(({ task, days }) => (
-        <TaskRow
-          key={task.id}
-          task={task}
-          days={days}
-          area={
-            areas.find((entry) => entry.id === task.area_id)?.name ??
-            "영역 없음"
-          }
-          assignee={getOptionLabel(
-            taskAssigneeKey(task),
-            assignees,
-            "탈퇴한 구성원",
-          )}
-          pending={pending}
-          onEdit={() => onEdit(task)}
-          onToggle={(done) => onToggleTask(task.id, done)}
-        />
-      ))}
+      {tasks.map(({ task, days }) => {
+        const choice = decisions.find(({ task_id }) => task_id === task.id);
+        return (
+          <TaskRow
+            key={task.id}
+            task={task}
+            days={days}
+            area={
+              areas.find((entry) => entry.id === task.area_id)?.name ??
+              "영역 없음"
+            }
+            assignee={getOptionLabel(
+              taskAssigneeKey(task),
+              assignees,
+              "탈퇴한 구성원",
+            )}
+            pending={pending}
+            onEdit={() => onEdit(task)}
+            onToggle={(done) => onToggleTask(task.id, done)}
+            choice={
+              choice && {
+                href: `/projects/${task.project_id}/choices/${choice.id}?from=tasks`,
+                question: choice.question,
+                detail:
+                  choice.status === "decided"
+                    ? "정함"
+                    : `후보 ${listItems.filter(({ list_id }) => list_id === choice.candidate_list_id).length}`,
+              }
+            }
+          />
+        );
+      })}
     </List>
   );
 }
 
-function ProjectTasks({ id }: { id: string }) {
+function ProjectTasks({
+  id,
+  focusedTaskId,
+}: {
+  id: string;
+  focusedTaskId?: string;
+}) {
   const query = useProject(id);
   const write = useProjectWrite();
   const { data: account } = useAccount();
@@ -135,6 +159,20 @@ function ProjectTasks({ id }: { id: string }) {
   const [search, setSearch] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const navigation = <ProjectBackLink href="/projects" label="프로젝트 목록" />;
+  const focusedTask = query.data?.tasks.find(({ id }) => id === focusedTaskId);
+  const lastFocusedTaskId = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (
+      !focusedTaskId ||
+      !focusedTask ||
+      lastFocusedTaskId.current === focusedTaskId
+    )
+      return;
+    const row = document.getElementById(`prj-task-${focusedTaskId}`);
+    if (!row) return;
+    lastFocusedTaskId.current = focusedTaskId;
+    row.focus();
+  }, [focusedTask, focusedTaskId]);
 
   const unavailable =
     query.error instanceof ApiError && [403, 404].includes(query.error.status);
@@ -157,6 +195,11 @@ function ProjectTasks({ id }: { id: string }) {
     );
 
   const { project, areas, tasks, members } = query.data;
+  const choices = project.modules.includes("decisions")
+    ? query.data.decisions.filter(({ candidate_list_id }) =>
+        Boolean(candidate_list_id),
+      )
+    : undefined;
   const assignees = taskAssignees(members).map((option) =>
     option.value === "unassigned" ? { ...option, label: "담당 미정" } : option,
   );
@@ -205,6 +248,8 @@ function ProjectTasks({ id }: { id: string }) {
     assignees,
     pending: write.isPending,
     onEdit: setEditor,
+    decisions: choices ?? [],
+    listItems: query.data.listItems,
     onToggleTask: (taskId: string, done: boolean) =>
       write.mutate({
         action: "set_task_done",
@@ -339,6 +384,9 @@ function ProjectTasks({ id }: { id: string }) {
         <Accordion
           type="single"
           collapsible
+          defaultValue={
+            focusedTask?.status === "done" ? "completed" : undefined
+          }
           className="mt-5"
           data-od-id="prj-task-done"
         >
@@ -361,6 +409,7 @@ function ProjectTasks({ id }: { id: string }) {
           projectId={id}
           areas={areas}
           members={members}
+          choices={choices}
           task={editor === "new" ? undefined : editor}
           onClose={() => setEditor(undefined)}
         />

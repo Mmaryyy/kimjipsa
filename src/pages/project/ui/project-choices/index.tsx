@@ -157,9 +157,15 @@ function ChoiceRow({
   );
 }
 
-export default function ProjectChoices({ id }: { id: string }) {
+export default function ProjectChoices({
+  id,
+  initialTaskId,
+}: {
+  id: string;
+  initialTaskId?: string;
+}) {
   const query = useProject(id);
-  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(Boolean(initialTaskId));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const navigation = <ProjectBackLink href="/projects" label="프로젝트 목록" />;
   const unavailable =
@@ -262,8 +268,17 @@ export default function ProjectChoices({ id }: { id: string }) {
           </>
         )}
       </div>
-      {editorOpen && enabled && (
-        <ChoiceEditor projectId={id} onClose={() => setEditorOpen(false)} />
+      {editorOpen && enabled && data && (
+        <ChoiceEditor
+          data={data}
+          initialTaskId={
+            data.tasks.some(({ id }) => id === initialTaskId) &&
+            !choices.some(({ task_id }) => task_id === initialTaskId)
+              ? initialTaskId
+              : undefined
+          }
+          onClose={() => setEditorOpen(false)}
+        />
       )}
       {settingsOpen && data && (
         <OverviewSettings data={data} onClose={() => setSettingsOpen(false)} />

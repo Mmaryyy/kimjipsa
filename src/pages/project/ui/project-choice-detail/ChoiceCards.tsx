@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { type ProjectDetail, type projectCandidates } from "@/entities/project";
 import { cn, formatAmount, type AmountFormat } from "@/shared/lib";
-import { Button, TextButton } from "@/shared/ui";
+import { Button, StatusBadge, TextButton } from "@/shared/ui";
 import ChoicePhoto from "../project-choices/ChoicePhoto";
 
 export type ChoiceCandidate = ReturnType<
@@ -27,6 +27,7 @@ export default function ChoiceCards({
   amountFormat,
   onSelect,
   onEdit,
+  onRecipients,
 }: {
   data: ProjectDetail;
   candidates: ChoiceCandidate[];
@@ -36,6 +37,7 @@ export default function ChoiceCards({
   amountFormat: AmountFormat;
   onSelect: (id: string) => void;
   onEdit: (id: string) => void;
+  onRecipients?: (id: string) => void;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
   const lastAlignment = useRef<{ candidateIds: string; targetId?: string }>(
@@ -104,7 +106,7 @@ export default function ChoiceCards({
           if (nearest?.dataset.candidate) onSelect(nearest.dataset.candidate);
         }}
       >
-        {candidates.map(({ item, status, votes }) => {
+        {candidates.map(({ item, status, votes, people }) => {
           const photo = photos.find(({ item_id }) => item_id === item.id);
           return (
             <article
@@ -151,6 +153,19 @@ export default function ChoiceCards({
                     </strong>
                   )}
                 </div>
+                {status === "selected" && (
+                  <div className="flex flex-wrap items-center gap-x-3">
+                    <StatusBadge variant="success">선택</StatusBadge>
+                    {onRecipients && (
+                      <TextButton
+                        size="touch"
+                        onClick={() => onRecipients(item.id)}
+                      >
+                        받을 사람 · {people.length}명
+                      </TextButton>
+                    )}
+                  </div>
+                )}
                 {status === "excluded" && (
                   <p className="text-caption text-muted-foreground">제외</p>
                 )}

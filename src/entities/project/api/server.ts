@@ -585,7 +585,10 @@ export async function writeProject(
       ),
     };
   }
-  if (isChoiceCommand(command))
+  if (
+    isChoiceCommand(command) ||
+    (command.action === "save_task" && command.choiceId !== undefined)
+  )
     throw new ApiError("project_not_found", "고르기를 찾을 수 없어요.", 404);
   const { client } = await projectContext();
   const candidateCommand =

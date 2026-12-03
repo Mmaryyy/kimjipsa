@@ -1,5 +1,7 @@
 import { tz } from "@date-fns/tz";
 import { format } from "date-fns";
+import Link from "next/link";
+import { ChevronRight, ListChecks } from "lucide-react";
 import { taskStatusLabels, type ProjectTask } from "@/entities/project";
 import { Checkbox, StatusBadge, TextButton } from "@/shared/ui";
 import { cn } from "@/shared/lib";
@@ -34,6 +36,7 @@ interface Props {
   pending: boolean;
   onEdit: () => void;
   onToggle: (done: boolean) => void;
+  choice?: { href: string; question: string; detail: string };
 }
 
 export default function TaskRow({
@@ -44,6 +47,7 @@ export default function TaskRow({
   pending,
   onEdit,
   onToggle,
+  choice,
 }: Props) {
   const done = task.status === "done";
   const meta = [area, assignee];
@@ -60,64 +64,87 @@ export default function TaskRow({
   const hasIndicators = showStatus || days !== null;
 
   return (
-    <li className="flex items-center gap-3" data-od-id={`prj-task-${task.id}`}>
-      <Checkbox
-        checked={done}
-        tone={done ? "muted" : "default"}
-        disabled={pending}
-        aria-label={`${task.title} 완료`}
-        onCheckedChange={(checked) => onToggle(checked === true)}
-      />
-      <TextButton
-        tone={done ? "muted" : "neutral"}
-        size="touch"
-        className="min-w-0 flex-1 shrink justify-start self-stretch py-2 text-left after:pointer-events-none"
-        aria-label={`${task.title} 수정`}
-        aria-haspopup="dialog"
-        aria-describedby={
-          hasIndicators ? `${descriptionId} ${indicatorsId}` : descriptionId
-        }
-        onClick={onEdit}
-      >
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2">
+    <li
+      id={`prj-task-${task.id}`}
+      data-od-id={`prj-task-${task.id}`}
+      tabIndex={-1}
+    >
+      <div className="flex items-center gap-3">
+        <Checkbox
+          checked={done}
+          tone={done ? "muted" : "default"}
+          disabled={pending}
+          aria-label={`${task.title} 완료`}
+          onCheckedChange={(checked) => onToggle(checked === true)}
+        />
+        <TextButton
+          tone={done ? "muted" : "neutral"}
+          size="touch"
+          className="min-w-0 flex-1 shrink justify-start self-stretch py-2 text-left after:pointer-events-none"
+          aria-label={`${task.title} 수정`}
+          aria-haspopup="dialog"
+          aria-describedby={
+            hasIndicators ? `${descriptionId} ${indicatorsId}` : descriptionId
+          }
+          onClick={onEdit}
+        >
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-2">
+              <span
+                className={cn(
+                  "min-w-0 flex-1 text-body whitespace-normal wrap-anywhere",
+                  done && "text-label-done line-through",
+                )}
+              >
+                {task.title}
+              </span>
+              {hasIndicators && (
+                <span
+                  id={indicatorsId}
+                  className="flex shrink-0 items-center gap-2"
+                >
+                  {showStatus && (
+                    <StatusBadge
+                      variant={
+                        task.status === "in_progress" ? "progress" : "warning"
+                      }
+                    >
+                      {taskStatusLabels[task.status]}
+                    </StatusBadge>
+                  )}
+                  {days !== null && <TaskDeadline days={days} />}
+                </span>
+              )}
+            </span>
             <span
+              id={descriptionId}
               className={cn(
-                "min-w-0 flex-1 text-body whitespace-normal wrap-anywhere",
-                done && "text-label-done line-through",
+                "mt-0.5 block truncate text-caption",
+                done ? "text-label-done" : "text-muted-foreground",
               )}
             >
-              {task.title}
+              {meta.join(" · ")}
             </span>
-            {hasIndicators && (
-              <span
-                id={indicatorsId}
-                className="flex shrink-0 items-center gap-2"
-              >
-                {showStatus && (
-                  <StatusBadge
-                    variant={
-                      task.status === "in_progress" ? "progress" : "warning"
-                    }
-                  >
-                    {taskStatusLabels[task.status]}
-                  </StatusBadge>
-                )}
-                {days !== null && <TaskDeadline days={days} />}
-              </span>
-            )}
           </span>
-          <span
-            id={descriptionId}
-            className={cn(
-              "mt-0.5 block truncate text-caption",
-              done ? "text-label-done" : "text-muted-foreground",
-            )}
-          >
-            {meta.join(" · ")}
-          </span>
-        </span>
-      </TextButton>
+        </TextButton>
+      </div>
+      {choice && (
+        <TextButton
+          asChild
+          tone="neutral"
+          size="touch"
+          className="ml-9 max-w-[calc(100%_-_2.25rem)] justify-start gap-2 text-left"
+        >
+          <Link href={choice.href}>
+            <ListChecks size={16} className="shrink-0" aria-hidden />
+            <span className="min-w-0 truncate">{choice.question}</span>
+            <span className="shrink-0 text-caption text-muted-foreground">
+              {choice.detail}
+            </span>
+            <ChevronRight size={14} className="shrink-0" aria-hidden />
+          </Link>
+        </TextButton>
+      )}
     </li>
   );
 }

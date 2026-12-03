@@ -12,6 +12,7 @@ type ConfirmDialogProps = OverlayProps & {
   >["onCloseAutoFocus"];
   children?: ReactNode;
   targetName?: string;
+  titleClassName?: string;
   confirmLabel?: string;
   onConfirm: () => void;
   pending?: boolean;
@@ -25,6 +26,7 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   targetName,
+  titleClassName,
   description,
   confirmLabel = "삭제",
   onConfirm,
@@ -60,7 +62,7 @@ export function ConfirmDialog({
           ])}
           data-theme={theme}
         >
-          <AlertDialog.Title className="text-headline">
+          <AlertDialog.Title className={cn("text-headline", titleClassName)}>
             {targetName ? `‘${targetName}’ ${title}` : title}
           </AlertDialog.Title>
           <AlertDialog.Description className="text-caption text-muted-foreground">

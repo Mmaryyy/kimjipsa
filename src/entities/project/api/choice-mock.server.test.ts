@@ -7,8 +7,12 @@ import {
   projectCommand,
   type ProjectChoiceCommand,
 } from "../model/project.schema";
-import { readMockLists, writeMockList } from "./list-mock.server";
-import { projectMock } from "./mock.server";
+import {
+  mockDeliveryFeeColumn,
+  readMockLists,
+  writeMockList,
+} from "./list-mock.server";
+import { projectMock, writeProjectMock } from "./mock.server";
 import {
   seedProjectChoices,
   writeProjectChoiceMock,
@@ -219,4 +223,209 @@ it("답례품은 미배정 인원이 있어도 확정하고 명단과 고르기 
     ["people"],
   );
   expect(readMockLists(store, projectId).photos).toEqual([]);
+});
+
+it("답례품 배정은 한 사람을 한 후보에만 두고 확정 뒤에도 현재 명단을 따른다", () => {
+  const { store, projectId, owner, partner, choice, write } = setup();
+  const gift = choice("답례품 후보");
+  const list = store.lists.find(({ id }) => id === gift.candidate_list_id)!;
+  const roster = store.lists.find(({ id }) => id === list.quantity_list_id)!;
+  const read = () => projectCandidates(list, { ...store, members });
+  const [first, second] = read().candidates.filter(
+    ({ status }) => status === "selected",
+  );
+  const person = first.people[0];
+  const recipients = {
+    action: "set_choice_recipients",
+    projectId,
+    id: gift.id,
+    candidateId: second.item.id,
+  } as const;
+  expect(() =>
+    write({ ...recipients, personIds: [person.id, person.id] }),
+  ).toThrow();
+  write({ ...recipients, personIds: [person.id] });
+  expect(read().assignedTo.get(person.id)?.id).toBe(second.item.id);
+  expect(
+    read().candidates.find(({ item }) => item.id === first.item.id)?.people,
+  ).not.toContainEqual(person);
+  writeMockList(
+    store,
+    {
+      action: "set_candidate_vote",
+      projectId,
+      listId: list.id,
+      id: second.item.id,
+      vote: "down",
+    },
+    partner,
+  );
+  expect(read().assignedTo.get(person.id)?.id).toBe(second.item.id);
+  expect(second.item.status).toBe("selected");
+  write({ action: "finish_choice", projectId, id: gift.id, candidateId: null });
+  expect(() => write({ ...recipients, personIds: [] })).toThrow();
+  const candidateInput = { projectId, listId: list.id, id: second.item.id };
+  expect(() =>
+    writeMockList(
+      store,
+      {
+        ...candidateInput,
+        action: "set_candidate_status",
+        status: "candidate",
+      },
+      owner,
+    ),
+  ).toThrow();
+  expect(() =>
+    writeMockList(
+      store,
+      {
+        ...candidateInput,
+        action: "set_candidate_recipient",
+        personId: person.id,
+        assigned: false,
+      },
+      owner,
+    ),
+  ).toThrow();
+  expect(second.item.status).toBe("selected");
+  expect(read().assignedTo.get(person.id)?.id).toBe(second.item.id);
+  writeMockList(
+    store,
+    {
+      action: "save_list_item",
+      projectId,
+      listId: roster.id,
+      id: person.id,
+      item: { ...person, tags: [], done_tags: [] },
+    },
+    owner,
+  );
+  expect(read().people).not.toContainEqual(person);
+  expect(read().assignedTo.has(person.id)).toBe(false);
+  expect(choice("답례품 후보").status).toBe("decided");
+  write({
+    action: "reopen_choice",
+    projectId,
+    id: gift.id,
+    expectedDecisionAt: choice("답례품 후보").decided_at,
+  });
+  writeMockList(
+    store,
+    {
+      action: "set_candidate_status",
+      projectId,
+      listId: list.id,
+      id: first.item.id,
+      status: "candidate",
+    },
+    owner,
+  );
+  expect(
+    read().candidates.find(({ item }) => item.id === first.item.id)?.people,
+  ).toEqual([]);
+});
+
+it("수량 기준을 끄면 선택과 배정이 풀리고 이름을 바꾼 배송비 칸은 중복되지 않는다", () => {
+  const { store, projectId, choice, write } = setup();
+  const gift = choice("답례품 후보");
+  const list = store.lists.find(({ id }) => id === gift.candidate_list_id)!;
+  const roster = store.lists.find(({ id }) => id === list.quantity_list_id)!;
+  const tag = roster.tags.find(({ key }) => key === list.quantity_tag_key)!;
+  const saveChoice = {
+    action: "save_choice",
+    projectId,
+    id: gift.id,
+    item: {
+      question: gift.question,
+      due_on: null,
+      area_id: null,
+      task_id: null,
+    },
+  } as const;
+  const selected = store.listItems.filter(
+    (item) => item.list_id === list.id && item.status === "selected",
+  );
+  expect(selected).toHaveLength(2);
+  const fee = list.columns.find(
+    ({ key }) => key === mockDeliveryFeeColumn.key,
+  )!;
+  list.columns = list.columns.map((column) =>
+    column === fee ? { ...column, label: "택배비" } : column,
+  );
+
+  write({ ...saveChoice, quantity: null });
+  expect(selected.map(({ status }) => status)).toEqual([
+    "candidate",
+    "candidate",
+  ]);
+  expect(
+    store.candidateRecipients.some(({ list_id }) => list_id === list.id),
+  ).toBe(false);
+  const quantity = { listId: roster.id, tagKey: tag.key };
+  write({ ...saveChoice, quantity });
+  expect(list.columns.filter(({ key }) => key === fee.key)).toEqual([
+    { ...fee, label: "택배비" },
+  ]);
+  expect(
+    projectCandidates(list, { ...store, members }).candidates.filter(
+      ({ status }) => status === "selected",
+    ),
+  ).toEqual([]);
+});
+
+it("할 일 연결은 한 고르기에만 저장하고 완료 후 다시 골라도 할 일은 유지한다", () => {
+  const { store, projectId, owner, choice, write } = setup();
+  const task = store.tasks.find(
+    (row) => row.project_id === projectId && row.status !== "done",
+  )!;
+  const normal = choice("예식 시간대는?");
+  const gift = choice("답례품 후보");
+  const taskWrite = (command: Parameters<typeof writeProjectMock>[1]) =>
+    writeProjectMock(
+      store,
+      command,
+      owner,
+      members.map(({ user_id }) => user_id),
+    );
+  taskWrite({
+    action: "save_task",
+    projectId,
+    id: task.id,
+    item: task,
+    choiceId: normal.id,
+  });
+  expect(choice("예식 시간대는?").task_id).toBe(task.id);
+  expect(() =>
+    write({
+      action: "save_choice",
+      projectId,
+      id: gift.id,
+      item: {
+        question: gift.question,
+        due_on: null,
+        area_id: null,
+        task_id: task.id,
+      },
+    }),
+  ).toThrow();
+  const candidate = store.listItems.find(
+    ({ list_id }) => list_id === normal.candidate_list_id,
+  )!;
+  write({
+    action: "finish_choice",
+    projectId,
+    id: normal.id,
+    candidateId: candidate.id,
+  });
+  taskWrite({ action: "set_task_done", projectId, id: task.id, done: true });
+  write({
+    action: "reopen_choice",
+    projectId,
+    id: normal.id,
+    expectedDecisionAt: choice("예식 시간대는?").decided_at,
+  });
+  expect(store.tasks.find(({ id }) => id === task.id)?.status).toBe("done");
+  taskWrite({ action: "delete_task", projectId, id: task.id });
+  expect(choice("예식 시간대는?").task_id).toBeNull();
 });

@@ -2,6 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { ApiError } from "@/shared/api";
 import { mockJson } from "@/shared/server";
+import { projectQuantitySource } from "../model/project-list.utils";
 import {
   itineraryRow,
   type ProjectChoice,
@@ -13,7 +14,11 @@ import type {
   ProjectModuleCommand,
 } from "../model/project.schema";
 import type { ProjectStore } from "./mock.server";
-import { removeMockListItems, writeMockList } from "./list-mock.server";
+import {
+  mockDeliveryFeeColumn,
+  removeMockListItems,
+  writeMockList,
+} from "./list-mock.server";
 
 export function moduleFixtures(
   project_id: string,
@@ -261,6 +266,7 @@ function createCandidateList(
   store: ProjectStore,
   decision: Pick<ProjectDecision, "project_id" | "question">,
   actor: string,
+  quantity?: { listId: string; tagKey: string } | null,
 ) {
   return writeMockList(
     store,
@@ -270,10 +276,10 @@ function createCandidateList(
       item: {
         kind: "candidates",
         name: decision.question,
-        columns: [],
+        columns: quantity ? [mockDeliveryFeeColumn] : [],
         tags: [],
-        quantity_list_id: null,
-        quantity_tag_key: null,
+        quantity_list_id: quantity?.listId ?? null,
+        quantity_tag_key: quantity?.tagKey ?? null,
       },
     },
     actor,
@@ -376,7 +382,7 @@ export function writeProjectChoiceMock(
   );
   if (!project) throw missing();
   if (command.action === "save_choice")
-    validateChoiceLinks(store, project_id, command.item, invalid);
+    validateChoiceLinks(store, project_id, command.id, command.item, invalid);
   if (command.action === "save_choice" && !command.id) {
     const decision: ProjectChoice = {
       ...emptyChoiceResult,
@@ -387,6 +393,7 @@ export function writeProjectChoiceMock(
         store,
         { project_id, question: command.item.question },
         actor,
+        command.quantity,
       ),
       status: "discussing",
       options: "",
@@ -408,10 +415,39 @@ export function writeProjectChoiceMock(
   if (!choice || !list) throw missing();
 
   switch (command.action) {
-    case "save_choice":
+    case "save_choice": {
+      const quantity = command.quantity;
+      if (
+        quantity !== undefined &&
+        (list.quantity_list_id !== (quantity?.listId ?? null) ||
+          list.quantity_tag_key !== (quantity?.tagKey ?? null))
+      ) {
+        const columns =
+          quantity &&
+          !list.columns.some(({ key }) => key === mockDeliveryFeeColumn.key)
+            ? [...list.columns, mockDeliveryFeeColumn]
+            : list.columns;
+        writeMockList(
+          store,
+          {
+            action: "save_list",
+            projectId: project_id,
+            id: list.id,
+            item: {
+              ...list,
+              name: command.item.question,
+              columns,
+              quantity_list_id: quantity?.listId ?? null,
+              quantity_tag_key: quantity?.tagKey ?? null,
+            },
+          },
+          actor,
+        );
+      }
       Object.assign(choice, command.item);
       list.name = choice.question;
       break;
+    }
     case "finish_choice":
       if (choice.status !== "discussing") throw invalid();
       if (list.quantity_list_id) {
@@ -447,6 +483,35 @@ export function writeProjectChoiceMock(
     case "save_choice_opinion":
       saveOpinion(choice.opinions, actor, command.item.opinion);
       break;
+    case "set_choice_recipients": {
+      const source = projectQuantitySource(list, store.lists, store.listItems);
+      const candidate = store.listItems.find(
+        (row) => row.id === command.candidateId && row.list_id === list.id,
+      );
+      const people = new Set(command.personIds);
+      if (
+        choice.status === "decided" ||
+        candidate?.status !== "selected" ||
+        !source ||
+        people.size !== command.personIds.length ||
+        !command.personIds.every((personId) =>
+          source.people.some(({ id }) => id === personId),
+        )
+      )
+        throw invalid();
+      store.candidateRecipients = store.candidateRecipients.filter(
+        (row) =>
+          row.list_id !== list.id ||
+          (row.candidate_id !== candidate.id && !people.has(row.person_id)),
+      );
+      for (const person_id of people)
+        store.candidateRecipients.push({
+          list_id: list.id,
+          candidate_id: candidate.id,
+          person_id,
+        });
+      break;
+    }
     case "reopen_choice":
       if (
         choice.status !== "decided" ||
@@ -462,6 +527,7 @@ export function writeProjectChoiceMock(
 function validateChoiceLinks(
   store: ProjectStore,
   projectId: string,
+  choiceId: string | undefined,
   { area_id, task_id }: Pick<ProjectChoice, "area_id" | "task_id">,
   invalid: () => ApiError,
 ) {
@@ -471,9 +537,15 @@ function validateChoiceLinks(
         (row) => row.id === area_id && row.project_id === projectId,
       )) ||
     (task_id &&
-      !store.tasks.some(
+      (!store.tasks.some(
         (row) => row.id === task_id && row.project_id === projectId,
-      ))
+      ) ||
+        store.decisions.some(
+          (row) =>
+            row.project_id === projectId &&
+            row.id !== choiceId &&
+            row.task_id === task_id,
+        )))
   )
     throw invalid();
 }

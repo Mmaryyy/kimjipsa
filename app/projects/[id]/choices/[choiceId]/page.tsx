@@ -16,7 +16,11 @@ export default async function Page({
       id={id}
       choiceId={choiceId}
       backHref={
-        from === "overview" ? `/projects/${id}` : `/projects/${id}/choices`
+        from === "overview"
+          ? `/projects/${id}`
+          : from === "tasks"
+            ? `/projects/${id}/tasks`
+            : `/projects/${id}/choices`
       }
     />
   );
