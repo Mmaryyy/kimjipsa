@@ -2,9 +2,18 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { ApiError } from "@/shared/api";
 import { mockJson } from "@/shared/server";
-import { itineraryRow, type ProjectDecision, type ProjectMember } from "./type";
-import type { ProjectModuleCommand } from "../model/project.schema";
+import {
+  itineraryRow,
+  type ProjectChoice,
+  type ProjectDecision,
+  type ProjectMember,
+} from "./type";
+import type {
+  ProjectChoiceCommand,
+  ProjectModuleCommand,
+} from "../model/project.schema";
 import type { ProjectStore } from "./mock.server";
+import { removeMockListItems, writeMockList } from "./list-mock.server";
 
 export function moduleFixtures(
   project_id: string,
@@ -95,6 +104,16 @@ export function moduleFixtures(
           ...opinion(first, "파리는 꼭 가고 싶어요."),
           ...opinion(second, "로마도 넣자."),
         ],
+      },
+      {
+        id: randomUUID(),
+        project_id,
+        question: "상견례 장소",
+        status: "decided",
+        due_on: null,
+        options: "한정식집\n호텔 식당",
+        final_choice: "한정식집",
+        opinions: [],
       },
     ],
     reservations: [
@@ -212,6 +231,253 @@ export function moduleFixtures(
   } satisfies Pick<ProjectStore, "decisions" | "reservations" | "itinerary">;
 }
 
+const emptyChoiceResult = {
+  selected_candidate_id: null,
+  decided_at: null,
+  decided_by: null,
+};
+
+function saveOpinion(
+  opinions: ProjectDecision["opinions"],
+  actor: string,
+  opinion: string,
+) {
+  const prior = opinions.findIndex((entry) => entry.user_id === actor);
+  if (opinion) {
+    if (prior < 0)
+      opinions.push({
+        id: randomUUID(),
+        user_id: actor,
+        opinion,
+        reactions: [],
+      });
+    else opinions[prior].opinion = opinion;
+  } else if (prior >= 0) {
+    opinions.splice(prior, 1);
+  }
+}
+
+function createCandidateList(
+  store: ProjectStore,
+  decision: Pick<ProjectDecision, "project_id" | "question">,
+  actor: string,
+) {
+  return writeMockList(
+    store,
+    {
+      action: "save_list",
+      projectId: decision.project_id,
+      item: {
+        kind: "candidates",
+        name: decision.question,
+        columns: [],
+        tags: [],
+        quantity_list_id: null,
+        quantity_tag_key: null,
+      },
+    },
+    actor,
+  );
+}
+
+export function seedProjectChoices(
+  store: ProjectStore,
+  members: ProjectMember[],
+) {
+  for (const list of store.lists.filter(({ kind }) => kind === "candidates")) {
+    store.decisions.push({
+      ...emptyChoiceResult,
+      id: randomUUID(),
+      project_id: list.project_id,
+      candidate_list_id: list.id,
+      question: list.name,
+      due_on: null,
+      status: "discussing",
+      area_id: null,
+      task_id: null,
+      options: "",
+      final_choice: "",
+      opinions: [],
+    });
+  }
+  for (const decision of store.decisions) {
+    if (decision.candidate_list_id) continue;
+    const listId = createCandidateList(
+      store,
+      decision,
+      members[0]?.user_id ?? "",
+    );
+    const options = decision.options
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const matches: string[] = [];
+    for (const [sort_order, option] of options.entries()) {
+      const id = randomUUID();
+      if (option === decision.final_choice.trim()) matches.push(id);
+      store.listItems.push({
+        id,
+        list_id: listId,
+        title: Array.from(option).slice(0, 100).join(""),
+        sort_order,
+        status: "candidate",
+        price: null,
+        links: [],
+        values: {},
+        tags: [],
+        done_tags: [],
+        memo: "",
+      });
+    }
+    Object.assign(decision, emptyChoiceResult, {
+      candidate_list_id: listId,
+      selected_candidate_id:
+        decision.status === "decided" && matches.length === 1
+          ? matches[0]
+          : null,
+      area_id: null,
+      task_id: null,
+    });
+  }
+  if (members.length === 0) return;
+  const upVotes = Map.groupBy(
+    store.candidateVotes.filter(({ vote }) => vote === "up"),
+    ({ candidate_id }) => candidate_id,
+  );
+  for (const candidate of store.listItems) {
+    const votes = upVotes.get(candidate.id);
+    if (
+      candidate.status === null &&
+      votes &&
+      members.every(({ user_id }) =>
+        votes.some((vote) => vote.user_id === user_id),
+      )
+    ) {
+      candidate.status = "selected";
+    }
+  }
+}
+
+export function writeProjectChoiceMock(
+  store: ProjectStore,
+  command: ProjectChoiceCommand,
+  members: ProjectMember[],
+  actor: string,
+) {
+  const project_id = command.projectId;
+  if (!members.some(({ user_id }) => user_id === actor))
+    throw new ApiError("family_required", "가정에 먼저 참여해 주세요.", 403);
+  const missing = () =>
+    new ApiError("project_not_found", "고르기를 찾을 수 없어요.", 404);
+  const invalid = () =>
+    new ApiError("invalid_project", "고르기의 현재 상태를 확인해 주세요.", 400);
+  const project = store.projects.find(
+    (row) => row.id === project_id && row.modules.includes("decisions"),
+  );
+  if (!project) throw missing();
+  if (command.action === "save_choice")
+    validateChoiceLinks(store, project_id, command.item, invalid);
+  if (command.action === "save_choice" && !command.id) {
+    const decision: ProjectChoice = {
+      ...emptyChoiceResult,
+      ...command.item,
+      id: randomUUID(),
+      project_id,
+      candidate_list_id: createCandidateList(
+        store,
+        { project_id, question: command.item.question },
+        actor,
+      ),
+      status: "discussing",
+      options: "",
+      final_choice: "",
+      opinions: [],
+    };
+    store.decisions.push(decision);
+    return decision.id;
+  }
+  const choice = store.decisions.find(
+    (row) => row.id === command.id && row.project_id === project_id,
+  );
+  const list = store.lists.find(
+    (row) =>
+      row.id === choice?.candidate_list_id &&
+      row.project_id === project_id &&
+      row.kind === "candidates",
+  );
+  if (!choice || !list) throw missing();
+
+  switch (command.action) {
+    case "save_choice":
+      Object.assign(choice, command.item);
+      list.name = choice.question;
+      break;
+    case "finish_choice":
+      if (choice.status !== "discussing") throw invalid();
+      if (list.quantity_list_id) {
+        if (
+          command.candidateId !== null ||
+          !store.listItems.some(
+            (row) => row.list_id === list.id && row.status === "selected",
+          )
+        )
+          throw invalid();
+      } else if (
+        !store.listItems.some(
+          (row) => row.list_id === list.id && row.id === command.candidateId,
+        )
+      ) {
+        throw invalid();
+      }
+      store.lastChoiceDecisionTime = Math.max(
+        Date.now(),
+        store.lastChoiceDecisionTime + 1,
+      );
+      Object.assign(choice, {
+        status: "decided",
+        selected_candidate_id: command.candidateId,
+        decided_at: new Date(store.lastChoiceDecisionTime).toISOString(),
+        decided_by: actor,
+      });
+      break;
+    case "set_choice_on_hold":
+      if (choice.status === "decided") throw invalid();
+      choice.status = command.onHold ? "on_hold" : "discussing";
+      break;
+    case "save_choice_opinion":
+      saveOpinion(choice.opinions, actor, command.item.opinion);
+      break;
+    case "reopen_choice":
+      if (
+        choice.status !== "decided" ||
+        choice.decided_at !== command.expectedDecisionAt
+      )
+        throw invalid();
+      Object.assign(choice, emptyChoiceResult, { status: "discussing" });
+      break;
+  }
+  return choice.id;
+}
+
+function validateChoiceLinks(
+  store: ProjectStore,
+  projectId: string,
+  { area_id, task_id }: Pick<ProjectChoice, "area_id" | "task_id">,
+  invalid: () => ApiError,
+) {
+  if (
+    (area_id &&
+      !store.areas.some(
+        (row) => row.id === area_id && row.project_id === projectId,
+      )) ||
+    (task_id &&
+      !store.tasks.some(
+        (row) => row.id === task_id && row.project_id === projectId,
+      ))
+  )
+    throw invalid();
+}
+
 export type CreateProjectMockEvent = (item: {
   title: string;
   place: string;
@@ -308,20 +574,7 @@ export async function writeProjectModuleMock(
         );
       const { opinions } = store.decisions[index];
       if (command.action === "save_decision_opinion") {
-        const { opinion } = command.item;
-        const prior = opinions.findIndex((entry) => entry.user_id === actor);
-        if (opinion) {
-          if (prior < 0)
-            opinions.push({
-              id: randomUUID(),
-              user_id: actor,
-              opinion,
-              reactions: [],
-            });
-          else opinions[prior].opinion = opinion;
-        } else if (prior >= 0) {
-          opinions.splice(prior, 1);
-        }
+        saveOpinion(opinions, actor, command.item.opinion);
       } else {
         const target = opinions.find((entry) => entry.id === command.opinionId);
         if (!target?.user_id || target.user_id === actor) throw invalid();
@@ -350,6 +603,7 @@ export async function writeProjectModuleMock(
         index < 0 ? store.decisions.length : index,
         index < 0 ? 0 : 1,
         {
+          ...store.decisions[index],
           ...command.item,
           id,
           project_id,
@@ -388,7 +642,22 @@ export async function writeProjectModuleMock(
       else Object.assign(store.itinerary[index], row);
       break;
     }
-    case "delete_decision":
+    case "delete_decision": {
+      const { candidate_list_id } = store.decisions[index];
+      if (candidate_list_id) {
+        store.lists = store.lists.filter(({ id }) => id !== candidate_list_id);
+        removeMockListItems(
+          store,
+          new Set(
+            store.listItems
+              .filter(({ list_id }) => list_id === candidate_list_id)
+              .map(({ id }) => id),
+          ),
+        );
+      }
+      store.decisions.splice(index, 1);
+      break;
+    }
     case "delete_reservation":
     case "delete_itinerary":
       store[section].splice(index, 1);

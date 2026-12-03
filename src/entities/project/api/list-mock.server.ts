@@ -26,6 +26,7 @@ export function listFixtures(
 ): ListData & Pick<ProjectStore, "photoFiles"> {
   const peopleId = "c9f16be3-2edb-443f-8056-b7dc9a2954cb";
   const candidateId = "34230411-b9c9-497f-8f32-49c3b2f1c688";
+  const legacyListId = randomUUID();
   const teaId = randomUUID();
   const cookieId = randomUUID();
   const towelId = randomUUID();
@@ -114,6 +115,17 @@ export function listFixtures(
         quantity_list_id: null,
         quantity_tag_key: null,
       },
+      {
+        project_id,
+        id: legacyListId,
+        name: "여행 일정 후보",
+        kind: "candidates",
+        sort_order: 2,
+        columns: [],
+        tags: [],
+        quantity_list_id: null,
+        quantity_tag_key: null,
+      },
     ],
     listItems: [
       {
@@ -123,7 +135,7 @@ export function listFixtures(
         sort_order: 0,
         title: "작은 차 선물 세트",
         price: 12000,
-        status: "candidate",
+        status: null,
         links: ["https://smartstore.naver.com/teashop/products/123"],
         values: { [delivery.key]: "행사 3일 전", [fee.key]: 3000 },
         memo: "포장 색상 확인하기",
@@ -135,7 +147,7 @@ export function listFixtures(
         sort_order: 1,
         title: "수제 과자 상자",
         price: 9500,
-        status: "candidate",
+        status: null,
         links: ["https://www.idus.com/v2/product/abc"],
         memo: "아이 있는 집 위주로 준비하기",
       },
@@ -216,6 +228,14 @@ export function listFixtures(
         tags: [gift.key],
         values: { [relationship.key]: "삼촌", [region.key]: "포항" },
       },
+      ...["파리에서 출발", "로마에서 출발"].map((title, sort_order) => ({
+        ...empty,
+        id: randomUUID(),
+        list_id: legacyListId,
+        title,
+        sort_order,
+        status: "selected" as const,
+      })),
     ],
     photos,
     photoFiles,
@@ -258,20 +278,14 @@ export function readMockLists(
   store: ProjectStore,
   projectId: string,
 ): ListData {
-  if (
-    !store.projects.some(
-      (project) =>
-        project.id === projectId && project.modules.includes("lists"),
-    )
-  )
-    return {
-      lists: [],
-      listItems: [],
-      photos: [],
-      candidateRecipients: [],
-      candidateVotes: [],
-    };
-  const lists = store.lists.filter((list) => list.project_id === projectId);
+  const project = store.projects.find((row) => row.id === projectId);
+  const lists = store.lists.filter(
+    (list) =>
+      list.project_id === projectId &&
+      project?.modules.includes(
+        list.kind === "candidates" ? "decisions" : "lists",
+      ),
+  );
   const listIds = new Set(lists.map((list) => list.id));
   const listItems = store.listItems.filter((item) => listIds.has(item.list_id));
   const itemIds = new Set(listItems.map((item) => item.id));
@@ -321,15 +335,29 @@ export function writeMockList(
   store: ProjectStore,
   command: ProjectListCommand,
   actor: string,
-) {
+): string {
   const { projectId, id } = command;
   const project = store.projects.find((row) => row.id === projectId);
-  if (!project?.modules.includes("lists")) throw projectListNotFound();
   const listId = "listId" in command ? command.listId : id;
   const list = store.lists.find(
     (row) => row.project_id === projectId && row.id === listId,
   );
   if (listId && !list) throw projectListNotFound();
+  const kind = command.action === "save_list" ? command.item.kind : list?.kind;
+  const module = kind === "candidates" ? "decisions" : "lists";
+  if (!project?.modules.includes(module)) throw projectListNotFound();
+  const choice =
+    list && store.decisions.find((row) => row.candidate_list_id === list.id);
+  if (
+    choice?.status === "decided" &&
+    (command.action === "save_list" ||
+      command.action === "delete_list" ||
+      command.action === "disconnect_list_quantity" ||
+      command.action === "delete_list_item" ||
+      command.action === "set_candidate_status" ||
+      command.action === "set_candidate_recipient")
+  )
+    throw invalid();
 
   switch (command.action) {
     case "save_list": {
@@ -402,10 +430,13 @@ export function writeMockList(
       clearIneligibleRecipients(store, projectId);
       return list.id;
     }
-    case "delete_list":
-      store.lists = store.lists.filter((row) => row.id !== id);
+    case "delete_list": {
+      if (!list) throw projectListNotFound();
+      if (choice)
+        store.decisions = store.decisions.filter((row) => row !== choice);
+      store.lists = store.lists.filter((row) => row.id !== list.id);
       for (const row of store.lists) {
-        if (row.quantity_list_id === id) {
+        if (row.quantity_list_id === list.id) {
           row.quantity_list_id = null;
           row.quantity_tag_key = null;
         }
@@ -414,17 +445,18 @@ export function writeMockList(
         store,
         new Set(
           store.listItems
-            .filter((row) => row.list_id === id)
+            .filter((row) => row.list_id === list.id)
             .map((row) => row.id),
         ),
       );
-      return id;
+      return list.id;
+    }
     case "disconnect_list_quantity":
       if (list?.kind !== "candidates") throw projectListNotFound();
       list.quantity_list_id = null;
       list.quantity_tag_key = null;
       clearIneligibleRecipients(store, projectId);
-      return id;
+      return list.id;
   }
 
   if (!list) throw projectListNotFound();
@@ -445,9 +477,21 @@ export function writeMockList(
       )
         throw invalid();
       if (command.preserveStatus && isPeople) throw projectListNotFound();
+      if (
+        item.status === "selected" &&
+        !list.quantity_list_id &&
+        !command.preserveStatus
+      )
+        throw invalid();
       const status = command.preserveStatus
         ? (current?.status ?? "candidate")
         : item.status;
+      if (
+        choice?.status === "decided" &&
+        !command.preserveStatus &&
+        status !== (current?.status ?? "candidate")
+      )
+        throw invalid();
       if (current) {
         const done_tags = current.done_tags.filter((key) =>
           item.tags.includes(key),
@@ -509,6 +553,12 @@ export function writeMockList(
     }
     case "set_candidate_status":
       if (!current || list.kind !== "candidates") throw projectListNotFound();
+      if (command.status === "selected" && !list.quantity_list_id)
+        throw invalid();
+      if (command.status !== "selected" && current.status === "selected")
+        store.candidateRecipients = store.candidateRecipients.filter(
+          (row) => row.candidate_id !== current.id,
+        );
       current.status = command.status;
       return current.id;
     case "delete_list_item":

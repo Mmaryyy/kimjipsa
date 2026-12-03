@@ -129,6 +129,13 @@ export const decisionInput = z.object({
   opinions: z.array(opinionInput),
 });
 
+export const projectChoiceInput = decisionInput
+  .pick({ question: true, due_on: true })
+  .extend({
+    area_id: projectId.nullable(),
+    task_id: projectId.nullable(),
+  });
+
 const projectLink = z
   .string()
   .max(2048)
@@ -230,6 +237,35 @@ export type ExpenseInput = z.infer<typeof expenseFields>;
 
 const child = { projectId, id: projectId.optional() };
 const existing = { projectId, id: projectId };
+export const projectChoiceCommand = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("save_choice"),
+    ...child,
+    item: projectChoiceInput,
+  }),
+  z.object({
+    action: z.literal("finish_choice"),
+    ...existing,
+    candidateId: projectId.nullable(),
+  }),
+  z.object({
+    action: z.literal("set_choice_on_hold"),
+    ...existing,
+    onHold: z.boolean(),
+  }),
+  z.object({
+    action: z.literal("save_choice_opinion"),
+    ...existing,
+    item: z.object({ opinion: note.regex(/^[^\r\n]*$/) }),
+  }),
+  z.object({
+    action: z.literal("reopen_choice"),
+    ...existing,
+    expectedDecisionAt: z.iso.datetime({ offset: true }).nullable(),
+  }),
+]);
+export type ProjectChoiceCommand = z.infer<typeof projectChoiceCommand>;
+
 export const projectModuleCommand = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("save_decision"),
@@ -291,6 +327,7 @@ export const projectBudgetCommand = z.discriminatedUnion("action", [
 export type ProjectBudgetCommand = z.infer<typeof projectBudgetCommand>;
 
 export const projectCommand = z.discriminatedUnion("action", [
+  projectChoiceCommand,
   projectModuleCommand,
   projectBudgetCommand,
   projectListCommand,

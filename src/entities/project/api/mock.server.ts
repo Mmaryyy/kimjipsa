@@ -4,9 +4,10 @@ import { addDays, format, parseISO } from "date-fns";
 import { projectToday } from "../model/project-date.utils";
 import { ApiError } from "@/shared/api";
 import { listFixtures, removeMockListItems } from "./list-mock.server";
-import { moduleFixtures } from "./module-mock.server";
+import { moduleFixtures, seedProjectChoices } from "./module-mock.server";
 import type {
   ProjectCommand,
+  ProjectChoiceCommand,
   ProjectModuleCommand,
   ProjectBudgetCommand,
 } from "../model/project.schema";
@@ -34,6 +35,7 @@ export type ProjectStore = Pick<
   | "candidateVotes"
 > & {
   photoFiles: Map<string, [Blob, Blob]>;
+  lastChoiceDecisionTime: number;
   projects: Project[];
   areas: ProjectArea[];
   milestones: ProjectMilestone[];
@@ -47,7 +49,7 @@ export function projectMock(
   values: Map<string, unknown>,
   members: ProjectMember[],
 ): ProjectStore {
-  const key = "project-store-r029-candidates";
+  const key = "project-store-choices";
   const existing = values.get(key) as ProjectStore | undefined;
   if (existing) {
     for (const { opinions } of existing.decisions) {
@@ -60,6 +62,10 @@ export function projectMock(
             )
           : [];
       }
+    }
+    for (const choice of existing.decisions) {
+      if (choice.decided_by && values.has(`withdrawn:${choice.decided_by}`))
+        choice.decided_by = null;
     }
     existing.candidateVotes = existing.candidateVotes.filter(
       ({ user_id }) => !values.has(`withdrawn:${user_id}`),
@@ -278,6 +284,7 @@ export function projectMock(
     },
   ];
   const store: ProjectStore = {
+    lastChoiceDecisionTime: 0,
     projects: [
       {
         id,
@@ -324,6 +331,7 @@ export function projectMock(
       ...row,
     })),
   };
+  seedProjectChoices(store, members);
   values.set(key, store);
   return store;
 }
@@ -332,7 +340,10 @@ export function writeProjectMock(
   store: ProjectStore,
   command: Exclude<
     ProjectCommand,
-    ProjectModuleCommand | ProjectListCommand | ProjectBudgetCommand
+    | ProjectChoiceCommand
+    | ProjectModuleCommand
+    | ProjectListCommand
+    | ProjectBudgetCommand
   >,
   actor: string,
   members: string[],
@@ -440,6 +451,9 @@ export function writeProjectMock(
     }
     case "delete_area":
       remove(store.areas);
+      for (const choice of store.decisions) {
+        if (choice.area_id === id) choice.area_id = null;
+      }
       for (const row of [
         ...store.milestones,
         ...store.tasks,
@@ -501,6 +515,9 @@ export function writeProjectMock(
     }
     case "delete_task":
       remove(store.tasks);
+      for (const choice of store.decisions) {
+        if (choice.task_id === id) choice.task_id = null;
+      }
       break;
   }
   return id;

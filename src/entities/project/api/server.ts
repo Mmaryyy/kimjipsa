@@ -16,6 +16,8 @@ import {
 import {
   projectCommand,
   projectBudgetCommand,
+  projectChoiceCommand,
+  type ProjectChoiceCommand,
   type ProjectBudgetCommand,
   projectId,
   projectModuleCommand,
@@ -31,6 +33,7 @@ import {
 import { projectToday } from "../model/project-date.utils";
 import {
   clearMockProjectLinks,
+  writeProjectChoiceMock,
   writeProjectModuleMock,
   type CreateProjectMockEvent,
 } from "./module-mock.server";
@@ -524,6 +527,12 @@ function isBudgetCommand(
   return projectBudgetCommand.safeParse(command).success;
 }
 
+function isChoiceCommand(
+  command: ProjectCommand,
+): command is ProjectChoiceCommand {
+  return projectChoiceCommand.safeParse(command).success;
+}
+
 export async function writeProject(
   raw: unknown,
   createMockEvent: CreateProjectMockEvent,
@@ -542,6 +551,17 @@ export async function writeProject(
         ),
       };
     const actor = members[mock.perspective]!.user_id;
+    if (isChoiceCommand(command))
+      return {
+        id: writeProjectChoiceMock(
+          store,
+          command,
+          members.filter(
+            ({ user_id }) => !mock.values.has(`withdrawn:${user_id}`),
+          ),
+          actor,
+        ),
+      };
     if (isListCommand(command))
       return { id: writeMockList(store, command, actor) };
     if (isModuleCommand(command))
@@ -565,6 +585,8 @@ export async function writeProject(
       ),
     };
   }
+  if (isChoiceCommand(command))
+    throw new ApiError("project_not_found", "고르기를 찾을 수 없어요.", 404);
   const { client } = await projectContext();
   const candidateCommand =
     command.action === "set_candidate_recipient" ||

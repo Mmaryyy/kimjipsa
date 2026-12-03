@@ -35,8 +35,17 @@ export const milestoneRow = milestoneInput.safeExtend({
   ...childIdentity,
   ...eventLink,
 });
+const choiceFields = z.object({
+  candidate_list_id: projectId,
+  selected_candidate_id: projectId.nullable(),
+  decided_at: z.iso.datetime({ offset: true }).nullable(),
+  decided_by: projectId.nullable(),
+  area_id: projectId.nullable(),
+  task_id: projectId.nullable(),
+});
 export const decisionRow = decisionInput.extend({
   ...childIdentity,
+  ...choiceFields.partial().shape,
   opinions: z.array(
     opinionInput.extend({
       id: projectId,
@@ -52,6 +61,8 @@ export const decisionRow = decisionInput.extend({
     }),
   ),
 });
+export const projectChoiceRow = decisionRow.extend(choiceFields.shape);
+export type ProjectChoice = z.infer<typeof projectChoiceRow>;
 export const reservationRow = reservationInput.safeExtend({
   ...childIdentity,
   ...eventLink,

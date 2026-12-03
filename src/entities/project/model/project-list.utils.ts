@@ -1,5 +1,6 @@
 import type {
   CandidateVote,
+  ProjectChoice,
   ProjectDetail,
   ProjectListDefinition,
   ProjectListItem,
@@ -55,11 +56,6 @@ export function projectCandidateStatus(
   const byMember = new Map(votes.map(({ user_id, vote }) => [user_id, vote]));
   if (
     members.length &&
-    members.every(({ user_id }) => byMember.get(user_id) === "up")
-  )
-    return "selected";
-  if (
-    members.length &&
     members.every(({ user_id }) => byMember.get(user_id) === "down")
   )
     return "excluded";
@@ -96,11 +92,48 @@ export function projectCandidates(
       item,
       people: recipients,
       votes,
-      status: projectCandidateStatus(item.status, votes, data.members),
+      status: projectCandidateStatus(
+        !list.quantity_list_id && item.status === "selected"
+          ? null
+          : item.status,
+        votes,
+        data.members,
+      ),
       total: projectCandidateEstimate(item.price, recipients.length || null),
     };
   });
-  return { source, people, assignedTo, candidates };
+  const previousSelections = list.quantity_list_id
+    ? []
+    : items.filter(({ status }) => status === "selected");
+  return { source, people, assignedTo, candidates, previousSelections };
+}
+
+export function projectChoiceResult(
+  choice: Pick<
+    ProjectChoice,
+    | "status"
+    | "candidate_list_id"
+    | "selected_candidate_id"
+    | "decided_at"
+    | "final_choice"
+  >,
+  items: ProjectListItem[],
+) {
+  if (choice.status !== "decided") return null;
+  if (choice.selected_candidate_id) {
+    const candidate = items.find(
+      ({ id, list_id }) =>
+        id === choice.selected_candidate_id &&
+        list_id === choice.candidate_list_id,
+    );
+    return candidate
+      ? ({ kind: "candidate", candidate } as const)
+      : ({ kind: "missing" } as const);
+  }
+  if (choice.decided_at) return { kind: "quantity" } as const;
+  if (choice.final_choice)
+    return { kind: "legacy", text: choice.final_choice } as const;
+  return { kind: "missing" } as const;
 }
 
 export function projectCandidateSummary(

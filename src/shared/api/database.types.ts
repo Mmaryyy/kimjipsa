@@ -92,6 +92,12 @@ type ProjectDecisionRow = ProjectChildRow & {
   due_on: string | null;
   options: string;
   final_choice: string;
+  candidate_list_id: string | null;
+  selected_candidate_id: string | null;
+  decided_at: string | null;
+  decided_by: string | null;
+  area_id: string | null;
+  task_id: string | null;
 };
 type ProjectOpinionRow = {
   id: string;

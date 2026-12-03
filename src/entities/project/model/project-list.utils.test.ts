@@ -97,7 +97,7 @@ describe("PRJ-06·07 / SCN-PRJ-3", () => {
   });
 });
 
-it("PRJ-06 / g205 현재 구성원 만장일치와 직접 정한 상태를 반영한다", () => {
+it("현재 구성원 전원이 반대하면 제외하고 찬성은 선택으로 바꾸지 않는다", () => {
   const members = [
     { user_id: "owner", display_name: "하나" },
     { user_id: "member", display_name: "둘" },
@@ -114,7 +114,7 @@ it("PRJ-06 / g205 현재 구성원 만장일치와 직접 정한 상태를 반�
     "candidate",
   );
   expect(projectCandidateStatus("candidate", [up, down], [members[0]])).toBe(
-    "selected",
+    "candidate",
   );
   expect(projectCandidateStatus("candidate", [down], [members[1]])).toBe(
     "excluded",
@@ -129,12 +129,12 @@ it("PRJ-06 / r034-f1 선택된 후보의 지정 인원만 예상 총액에 반�
     ...person,
     id: "tea",
     list_id: candidate.id,
-    status: "candidate",
+    status: "selected",
     price: 11000,
   } as const;
   const cookie = { ...tea, id: "cookie", status: "selected" } as const;
   const towel = { ...tea, id: "towel", status: "excluded" } as const;
-  const mug = { ...tea, id: "mug" };
+  const mug = { ...tea, id: "mug", status: "candidate" } as const;
   const people = Array.from({ length: 7 }, (_, index) => ({
     ...person,
     id: `person-${index}`,
