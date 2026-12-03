@@ -139,6 +139,27 @@ describe("ACC-01 SCN-ACC-1 첫 진입 계정 확인 스플래시", () => {
     expect(screen.getByRole("button", { name: "화면 본문" })).toBeVisible();
   });
 
+  it("고르기 상세에서 숨긴 하단 탭과 집사 버튼을 목록으로 돌아가면 복원해요", async () => {
+    useAccount.mockReturnValue(accountResult(readyAccount));
+    route.pathname = "/projects/project/choices/choice";
+    const view = render(app());
+    await elapse(2700);
+    expectSplashOnly();
+    await elapse(200);
+    expect(screen.getByRole("button", { name: "화면 본문" })).toBeVisible();
+    expect(screen.queryByRole("navigation", { name: "하단 탭" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "AI 집사 채팅 열기" }),
+    ).toBeNull();
+
+    route.pathname = "/projects/project/choices";
+    view.rerender(app());
+    expect(screen.getByRole("navigation", { name: "하단 탭" })).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "AI 집사 채팅 열기" }),
+    ).toBeVisible();
+  });
+
   it.each([
     [{ userId: null, profile: null, membership: null }, "/login"],
     [{ userId: "user", profile: null, membership: null }, "/onboarding"],

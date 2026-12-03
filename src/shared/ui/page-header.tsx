@@ -5,6 +5,7 @@ import { pageHeaderSubtitleStyles } from "./page-header.variants";
 interface Props {
   title: string;
   titleAriaLabel?: string;
+  wrapTitle?: boolean;
   titleId?: string;
   headingLevel?: 1 | 2 | 3;
   actions?: ReactNode;
@@ -25,6 +26,7 @@ const PageHeader = ({
   children,
   titleOdId,
   titleAriaLabel,
+  wrapTitle,
   titleId,
   headingLevel = 1,
 }: Props) => {
@@ -60,7 +62,10 @@ const PageHeader = ({
         >
           <Text
             as={`h${headingLevel}`}
-            className={cn("min-w-0 flex-1", navigation && "truncate")}
+            className={cn(
+              "min-w-0 flex-1",
+              wrapTitle ? "wrap-anywhere" : navigation && "truncate",
+            )}
             id={titleId}
             aria-label={titleAriaLabel}
             variant="title-lg"

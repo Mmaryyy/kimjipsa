@@ -32,6 +32,9 @@ import {
 import { getOptionLabel } from "@/shared/lib";
 import { ApiError } from "@/shared/api";
 import ProjectBackLink from "../project-header";
+import ProjectTabs from "../project-header/ProjectTabs";
+import OverviewSettings from "../project-overview/OverviewSettings";
+import AreaProgressSection from "./AreaProgressSection";
 import TaskRow from "./TaskRow";
 import {
   taskAssigneeTabsStyles,
@@ -130,9 +133,8 @@ function ProjectTasks({ id }: { id: string }) {
   const [status, setStatus] = useState("");
   const [assignee, setAssignee] = useState("all");
   const [search, setSearch] = useState("");
-  const navigation = (
-    <ProjectBackLink href={`/projects/${id}`} label="프로젝트 개요" />
-  );
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const navigation = <ProjectBackLink href="/projects" label="프로젝트 목록" />;
 
   const unavailable =
     query.error instanceof ApiError && [403, 404].includes(query.error.status);
@@ -217,22 +219,35 @@ function ProjectTasks({ id }: { id: string }) {
       width="narrow"
       odId="prj-tasks"
       header={{
-        title: "할 일",
+        title: project.title,
         titleOdId: "prj-tasks-title",
-        subtitle: project.title,
-        subtitleVariant: "context",
         navigation,
         actions: (
-          <Button
-            variant="glass"
-            data-od-id="prj-task-add"
-            onClick={() => setEditor("new")}
-          >
-            추가
-          </Button>
+          <>
+            <Button
+              variant="glass"
+              data-od-id="prj-task-add"
+              onClick={() => setEditor("new")}
+            >
+              추가
+            </Button>
+            <Button variant="glass" onClick={() => setSettingsOpen(true)}>
+              설정
+            </Button>
+          </>
         ),
       }}
     >
+      <ProjectTabs id={id} section="tasks" />
+      <div className="mt-4">
+        <AreaProgressSection areas={areas} tasks={tasks} />
+      </div>
+      {settingsOpen && (
+        <OverviewSettings
+          data={query.data}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
       <div className="mt-1" data-od-id="prj-task-filters">
         <Input
           variant="glass"

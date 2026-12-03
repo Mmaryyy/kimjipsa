@@ -9,7 +9,10 @@ import {
 } from "../model/project.schema";
 import { readMockLists, writeMockList } from "./list-mock.server";
 import { projectMock } from "./mock.server";
-import { writeProjectChoiceMock } from "./module-mock.server";
+import {
+  seedProjectChoices,
+  writeProjectChoiceMock,
+} from "./module-mock.server";
 import { projectChoiceRow } from "./type";
 
 vi.mock("server-only", () => ({}));
@@ -58,6 +61,37 @@ it("이전 결과 글과 확정 후보 ID, 일반 목록의 선택 이력을 구
     "candidate",
     "candidate",
   ]);
+});
+
+it("100자가 넘는 이전 후보는 options에 원문을 두고 자르기 전에 최종 선택을 맞춘다", () => {
+  const { store, projectId } = setup();
+  const longTitle = `${"가".repeat(100)}나`;
+  const options = `${longTitle}\n${"가".repeat(100)}다`;
+  store.decisions = [
+    {
+      id: projectId,
+      project_id: projectId,
+      question: "일정",
+      status: "decided",
+      due_on: null,
+      options,
+      final_choice: longTitle,
+      opinions: [],
+    },
+  ];
+  store.lists = [];
+  store.listItems = [];
+  store.candidateVotes = [];
+
+  seedProjectChoices(store, members);
+
+  const choice = projectChoiceRow.parse(store.decisions[0]);
+  expect(choice.options).toBe(options);
+  expect(store.listItems.map(({ title }) => title)).toEqual([
+    "가".repeat(100),
+    "가".repeat(100),
+  ]);
+  expect(choice.selected_candidate_id).toBe(store.listItems[0].id);
 });
 
 it("두 사람의 투표와 의견을 나누고 보류·확정·되돌리기의 현재 상태를 검증한다", () => {

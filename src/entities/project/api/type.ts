@@ -25,6 +25,7 @@ const childIdentity = { ...identity, project_id: projectId };
 export const projectRow = projectInput.safeExtend({
   ...identity,
   budget_limit: z.number().nonnegative().nullable(),
+  choice_merge_notice: z.boolean().optional(),
 });
 export const areaRow = areaInput.extend({
   ...childIdentity,

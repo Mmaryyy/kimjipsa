@@ -56,9 +56,11 @@ function collectDeadlines(
       rows.push({
         key: item.id,
         title: item.question,
-        caption: "결정 기한",
+        caption: item.candidate_list_id ? "고르기 기한" : "결정 기한",
         days,
-        href: `${base}/decisions`,
+        href: item.candidate_list_id
+          ? `${base}/choices/${item.id}?from=overview`
+          : `${base}/decisions`,
       });
     }
   }

@@ -93,10 +93,14 @@ function ListItemEditor({
   list,
   item,
   onClose,
+  photoPicker = "multiple",
+  onSaved,
 }: {
   list: ProjectListDefinition;
   item?: ProjectListItem;
   onClose: () => void;
+  photoPicker?: "multiple" | "single" | "hidden";
+  onSaved?: (id: string) => void;
 }) {
   const projectId = list.project_id;
   const listId = list.id;
@@ -182,6 +186,7 @@ function ListItemEditor({
           form.setValue("files", files.slice(index + 1), { shouldDirty: true });
           void query.invalidateQueries({ queryKey: ["projects", projectId] });
         }
+        onSaved?.(id);
       }}
       deletion={
         item && {
@@ -220,49 +225,51 @@ function ListItemEditor({
             type="textarea"
             hint="줄마다 링크 하나를 입력해 주세요."
           />
-          <Field
-            name="files"
-            label="사진"
-            render={({
-              value,
-              onChange,
-              id,
-              onBlur,
-              "aria-describedby": describedBy,
-            }) => (
-              <div className="grid w-full min-w-0 gap-1">
-                <Input
-                  ref={fileInput}
-                  type="file"
-                  className="sr-only"
-                  aria-hidden
-                  tabIndex={-1}
-                  accept="image/jpeg,image/png,image/webp"
-                  multiple
-                  onBlur={onBlur}
-                  onChange={(event) => {
-                    onChange(Array.from(event.currentTarget.files ?? []));
-                    event.currentTarget.value = "";
-                  }}
-                />
-                <Button
-                  id={id}
-                  type="button"
-                  variant="gray"
-                  className="justify-self-start"
-                  aria-describedby={describedBy}
-                  onClick={() => fileInput.current?.click()}
-                >
-                  사진 선택
-                </Button>
-                {value.length > 0 && (
-                  <p className="text-sm break-all text-muted-foreground">
-                    {value.map((file) => file.name).join(", ")}
-                  </p>
-                )}
-              </div>
-            )}
-          />
+          {photoPicker !== "hidden" && (
+            <Field
+              name="files"
+              label="사진"
+              render={({
+                value,
+                onChange,
+                id,
+                onBlur,
+                "aria-describedby": describedBy,
+              }) => (
+                <div className="grid w-full min-w-0 gap-1">
+                  <Input
+                    ref={fileInput}
+                    type="file"
+                    className="sr-only"
+                    aria-hidden
+                    tabIndex={-1}
+                    accept="image/jpeg,image/png,image/webp"
+                    multiple={photoPicker === "multiple"}
+                    onBlur={onBlur}
+                    onChange={(event) => {
+                      onChange(Array.from(event.currentTarget.files ?? []));
+                      event.currentTarget.value = "";
+                    }}
+                  />
+                  <Button
+                    id={id}
+                    type="button"
+                    variant="gray"
+                    className="justify-self-start"
+                    aria-describedby={describedBy}
+                    onClick={() => fileInput.current?.click()}
+                  >
+                    사진 선택
+                  </Button>
+                  {value.length > 0 && (
+                    <p className="text-sm break-all text-muted-foreground">
+                      {value.map((file) => file.name).join(", ")}
+                    </p>
+                  )}
+                </div>
+              )}
+            />
+          )}
         </>
       )}
       {list.tags.length > 0 && (

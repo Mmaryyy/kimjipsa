@@ -33,6 +33,7 @@ const MockDataToolbar =
 function AppShell({ children }: { children: ReactNode }) {
   const { minimized, ready, open } = useChatNavigation();
   const pathname = usePathname() ?? "/";
+  const choiceDetail = /^\/projects\/[^/]+\/choices\/[^/]+\/?$/.test(pathname);
   const publicPage =
     [
       accountRoutes.login,
@@ -60,10 +61,13 @@ function AppShell({ children }: { children: ReactNode }) {
         id="main-content"
         className={cn([
           "mx-auto min-w-0 max-w-[var(--content-max)] bg-background px-4 pt-0",
-          "pb-[calc(var(--bottom-navigation-offset)+env(safe-area-inset-bottom))] lg:max-w-280",
+          !choiceDetail &&
+            "pb-[calc(var(--bottom-navigation-offset)+env(safe-area-inset-bottom))]",
+          "lg:max-w-280",
           "lg:px-10 lg:pb-10",
           "group-data-[public=true]/app:pb-0",
           !publicPage &&
+            !choiceDetail &&
             ready &&
             !minimized && [
               "pb-[calc(var(--bottom-navigation-offset)+env(safe-area-inset-bottom)+var(--chat-launcher-clearance))]",
@@ -75,8 +79,12 @@ function AppShell({ children }: { children: ReactNode }) {
         {process.env.NODE_ENV === "development" && <MockDataToolbar />}
         <SkeletonStatus key={pathname}>{children}</SkeletonStatus>
       </main>
-      {!publicPage && ready && <BottomNavigation pathname={pathname} />}
-      {!publicPage && ready && !open && !minimized && <ChatLauncher />}
+      {!publicPage && !choiceDetail && ready && (
+        <BottomNavigation pathname={pathname} />
+      )}
+      {!publicPage && !choiceDetail && ready && !open && !minimized && (
+        <ChatLauncher />
+      )}
       {!publicPage && <ChatPanel />}
     </div>
   );

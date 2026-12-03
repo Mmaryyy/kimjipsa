@@ -1,0 +1,153 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import type { ProjectDetail } from "@/entities/project";
+import ProjectChoiceDetail from "./index";
+
+const { useProject, mutate, mutateAsync } = vi.hoisted(() => ({
+  useProject: vi.fn(),
+  mutate: vi.fn(),
+  mutateAsync: vi.fn(),
+}));
+vi.mock("@/entities/project", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/entities/project")>()),
+  useProject,
+  useProjectWrite: () => ({ mutate, mutateAsync }),
+}));
+vi.mock("@/features/account", () => ({
+  useAccount: () => ({ data: { userId: "owner" } }),
+}));
+vi.mock("@/features/project-edit", () => ({
+  ChoiceEditor: () => null,
+  ChoiceOpinionEditor: () => null,
+  ListItemEditor: () => null,
+}));
+
+const id = "db9b8d82-0384-4f9a-9c1e-756173fbf8d7";
+const choiceId = "db9b8d82-0384-4f9a-9c1e-756173fbf8d8";
+const listId = "db9b8d82-0384-4f9a-9c1e-756173fbf8d9";
+const data: ProjectDetail = {
+  familyId: id,
+  project: {
+    id,
+    title: "결혼 준비",
+    description: "",
+    starts_on: null,
+    target_on: null,
+    status: "active",
+    modules: ["decisions"],
+    budget_limit: null,
+  },
+  decisions: [
+    {
+      id: choiceId,
+      project_id: id,
+      candidate_list_id: listId,
+      selected_candidate_id: null,
+      decided_at: null,
+      decided_by: null,
+      area_id: null,
+      task_id: null,
+      question: "예식 시간",
+      status: "discussing",
+      due_on: null,
+      options: "",
+      final_choice: "",
+      opinions: [],
+    },
+  ],
+  lists: [
+    {
+      id: listId,
+      project_id: id,
+      kind: "candidates",
+      name: "예식 시간",
+      sort_order: 0,
+      columns: [],
+      tags: [],
+      quantity_list_id: null,
+      quantity_tag_key: null,
+    },
+  ],
+  listItems: ["11시", "13시", "15시"].map((title, sort_order) => ({
+    id: String(sort_order),
+    list_id: listId,
+    title,
+    sort_order,
+    status: null,
+    price: null,
+    links: [],
+    values: {},
+    tags: [],
+    done_tags: [],
+    memo: "",
+  })),
+  members: [{ user_id: "owner", display_name: "지수" }],
+  areas: [],
+  milestones: [],
+  tasks: [],
+  reservations: [],
+  itinerary: [],
+  photos: [],
+  candidateRecipients: [],
+  candidateVotes: [],
+  expenses: [],
+};
+
+it("보고 있던 후보가 삭제되면 카드 위치와 투표·확정 대상이 함께 바뀐다", async () => {
+  const offset = vi
+    .spyOn(HTMLElement.prototype, "offsetLeft", "get")
+    .mockImplementation(function (this: HTMLElement) {
+      return Array.from(this.parentElement?.children ?? []).indexOf(this) * 280;
+    });
+  const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  useProject.mockReturnValue({ data });
+  mutateAsync.mockResolvedValue({ id: choiceId });
+  const client = new QueryClient();
+  const app = (
+    <QueryClientProvider client={client}>
+      <ProjectChoiceDetail id={id} choiceId={choiceId} backHref="/projects" />
+    </QueryClientProvider>
+  );
+  const screenView = render(app);
+  try {
+    fireEvent.click(screen.getByRole("radio", { name: "표" }));
+    fireEvent.click(screen.getByRole("button", { name: "13시" }));
+    const cards = screen.getByLabelText("후보 카드");
+    expect(cards.scrollLeft).toBe(280);
+    fireEvent.click(screen.getByRole("button", { name: "다음 후보" }));
+    expect(cards.scrollLeft).toBe(560);
+
+    useProject.mockReturnValue({
+      data: { ...data, listItems: data.listItems.slice(0, 2) },
+    });
+    screenView.rerender(
+      <QueryClientProvider client={client}>
+        <ProjectChoiceDetail id={id} choiceId={choiceId} backHref="/projects" />
+      </QueryClientProvider>,
+    );
+    expect(cards.scrollLeft).toBe(0);
+    expect(screen.getByRole("article", { name: "11시" })).not.toHaveAttribute(
+      "inert",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "좋아요" }));
+    expect(mutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "set_candidate_vote",
+        id: "0",
+      }),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "이걸로 정하기" }));
+    });
+    expect(mutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "finish_choice",
+        candidateId: "0",
+      }),
+    );
+  } finally {
+    offset.mockRestore();
+    scrollTo.mockRestore();
+  }
+});

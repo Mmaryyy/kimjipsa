@@ -303,8 +303,9 @@ export function projectMock(
         status: "active",
         starts_on: date(187),
         target_on: null,
-        modules: [],
+        modules: ["decisions", "lists"],
         budget_limit: null,
+        choice_merge_notice: true,
       },
     ],
     areas,
@@ -364,9 +365,13 @@ export function writeProjectMock(
     rows.splice(index, 1);
   }
   if (command.action === "save_project") {
-    const budget_limit =
-      store.projects.find((row) => row.id === id)?.budget_limit ?? null;
-    save(store.projects, { ...command.item, id, budget_limit });
+    const previous = store.projects.find((row) => row.id === id);
+    save(store.projects, {
+      ...previous,
+      ...command.item,
+      id,
+      budget_limit: previous?.budget_limit ?? null,
+    });
     return id;
   }
   if (command.action === "delete_project") {
