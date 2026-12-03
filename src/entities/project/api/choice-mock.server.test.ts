@@ -10,6 +10,7 @@ import {
 import {
   mockDeliveryFeeColumn,
   readMockLists,
+  saveMockListPhoto,
   writeMockList,
 } from "./list-mock.server";
 import { projectMock, writeProjectMock } from "./mock.server";
@@ -26,6 +27,117 @@ const members = [
   { user_id: "d62fc727-1f04-4924-b703-afc0007bda2a", display_name: "지수" },
   { user_id: "d62fc727-1f04-4924-b703-afc0007bda2b", display_name: "민호" },
 ];
+
+it("사진은 후보마다 10장까지만 저장하며 같은 업로드의 재시도는 중복되지 않는다", () => {
+  const { store, projectId, owner, choice } = setup();
+  store.projects[0].modules = ["decisions"];
+  const listId = choice("답례품 후보").candidate_list_id;
+  const id = store.listItems.find(({ list_id }) => list_id === listId)!.id;
+  const otherId = store.listItems.find(
+    (row) => row.list_id === listId && row.id !== id,
+  )!.id;
+  const bytes = new Blob(["photo"], { type: "image/jpeg" });
+  const files: [Blob, Blob] = [bytes, bytes];
+  const current = () =>
+    readMockLists(store, projectId).photos.filter(
+      ({ item_id }) => item_id === id,
+    );
+  const initial = current().length;
+
+  const uploadKey = crypto.randomUUID();
+  const retryId = saveMockListPhoto(
+    store,
+    projectId,
+    listId,
+    id,
+    files,
+    uploadKey,
+  );
+  expect(retryId).not.toBe(uploadKey);
+  expect(
+    saveMockListPhoto(store, projectId, listId, id, files, uploadKey),
+  ).toBe(retryId);
+  expect(current()).toHaveLength(initial + 1);
+  for (let count = initial + 1; count < 10; count++)
+    saveMockListPhoto(store, projectId, listId, id, files);
+  expect(() => saveMockListPhoto(store, projectId, listId, id, files)).toThrow(
+    "10장",
+  );
+
+  const photoIds = current()
+    .map(({ id }) => id)
+    .reverse();
+  const reorder = {
+    action: "reorder_list_photos",
+    projectId,
+    listId,
+    id,
+  } as const;
+  const otherPhoto = saveMockListPhoto(
+    store,
+    projectId,
+    listId,
+    otherId,
+    files,
+  );
+  expect(() =>
+    writeMockList(
+      store,
+      { ...reorder, photoIds: [otherPhoto, ...photoIds.slice(1)] },
+      owner,
+    ),
+  ).toThrow();
+  writeMockList(store, { ...reorder, photoIds: photoIds.slice(1) }, owner);
+  expect(current().map(({ id }) => id)).toEqual([
+    ...photoIds.slice(1),
+    photoIds[0],
+  ]);
+  writeMockList(store, { ...reorder, photoIds }, owner);
+  expect(current().map(({ id }) => id)).toEqual(photoIds);
+  writeMockList(
+    store,
+    {
+      action: "delete_list_photo",
+      projectId,
+      listId,
+      id,
+      photoId: photoIds[0],
+    },
+    owner,
+  );
+  expect(current().map(({ id }) => id)).toEqual(photoIds.slice(1));
+
+  const decision = store.decisions.find(
+    (row) => row.candidate_list_id === listId,
+  )!;
+  decision.status = "decided";
+  expect(() =>
+    saveMockListPhoto(store, projectId, listId, otherId, files),
+  ).toThrow();
+  expect(() =>
+    writeMockList(store, { ...reorder, photoIds: photoIds.slice(1) }, owner),
+  ).toThrow();
+  expect(() =>
+    writeMockList(
+      store,
+      {
+        action: "delete_list_photo",
+        projectId,
+        listId,
+        id,
+        photoId: photoIds[1],
+      },
+      owner,
+    ),
+  ).toThrow();
+  store.projects[0].modules = ["lists"];
+  expect(() =>
+    saveMockListPhoto(store, projectId, listId, otherId, files),
+  ).toThrow();
+  expect(() =>
+    writeMockList(store, { ...reorder, photoIds: photoIds.slice(1) }, owner),
+  ).toThrow();
+});
 
 function setup() {
   const store = projectMock(new Map(), members);

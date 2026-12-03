@@ -15,6 +15,7 @@ const uploadTarget = z.object({
   projectId: z.uuid(),
   listId: z.uuid(),
   id: z.uuid(),
+  uploadId: z.uuid().optional(),
 });
 const fileLimit = 1048576;
 
@@ -68,10 +69,11 @@ export async function saveProjectPhoto(request: Request) {
   const mock = await mockContext();
   const context = mock ? null : await projectContext();
   const data = await photoForm(request);
-  const target = uploadTarget.parse({
+  const { uploadId, ...target } = uploadTarget.parse({
     projectId: data.get("projectId"),
     listId: data.get("listId"),
     id: data.get("id"),
+    uploadId: data.get("uploadId") ?? undefined,
   });
   const original = await jpeg(data.get("original"));
   const thumb = await jpeg(data.get("thumb"));
@@ -80,10 +82,14 @@ export async function saveProjectPhoto(request: Request) {
     const { members } = await mockJson("family");
     const store = projectMock(mock.values, members);
     return {
-      id: saveMockListPhoto(store, target.projectId, target.listId, target.id, [
-        original,
-        thumb,
-      ]),
+      id: saveMockListPhoto(
+        store,
+        target.projectId,
+        target.listId,
+        target.id,
+        [original, thumb],
+        uploadId,
+      ),
     };
   }
 

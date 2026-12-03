@@ -861,11 +861,7 @@ function ChoiceDetail({
           list={list}
           item={candidates.find(({ item }) => item.id === editor.id)?.item}
           onClose={() => setEditor(undefined)}
-          photoPicker={
-            data.photos.some(({ item_id }) => item_id === editor.id)
-              ? "hidden"
-              : "single"
-          }
+          photos={data.photos.filter(({ item_id }) => item_id === editor.id)}
           onSaved={showCandidate}
         />
       )}

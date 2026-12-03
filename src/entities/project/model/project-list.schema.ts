@@ -5,6 +5,7 @@ export const columnTypes = ["text", "number", "money", "select"] as const;
 export const candidateStatuses = ["candidate", "selected", "excluded"] as const;
 
 export const candidateVotes = ["up", "down"] as const;
+export const projectPhotoLimit = 10;
 
 const id = z.uuid();
 const name = z.string().trim().min(1, "이름을 입력해 주세요.").max(100);
@@ -149,5 +150,10 @@ export const projectListCommand = z.discriminatedUnion("action", [
     done: z.boolean(),
   }),
   z.object({ action: z.literal("delete_list_photo"), ...item, photoId: id }),
+  z.object({
+    action: z.literal("reorder_list_photos"),
+    ...item,
+    photoIds: z.array(id).refine(unique),
+  }),
 ]);
 export type ProjectListCommand = z.infer<typeof projectListCommand>;

@@ -2,21 +2,25 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
-import { useId, useRef } from "react";
+import { useId, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import {
   projectListItemInput,
   projectListLinks,
   uploadProjectPhoto,
+  useProjectWrite,
   validProjectValues,
   type ProjectColumn,
   type ProjectListDefinition,
   type ProjectListItem,
   type ProjectListItemInput,
+  type ProjectPhoto,
 } from "@/entities/project";
 import { Button, Checkbox, FormField, Input } from "@/shared/ui";
 import ProjectFormSheet from "../project-form-sheet";
+import CandidatePhotoEditor from "./CandidatePhotoEditor";
+import { saveCandidatePhotos } from "./save-candidate-photos";
 
 const splitLinks = (links: string) =>
   links
@@ -34,6 +38,13 @@ const formSchema = z.object({
     ),
   values: z.record(z.string(), valueSchema),
   files: z.array(z.file()),
+  photoDraft: z.array(
+    z.object({
+      id: z.uuid(),
+      file: z.file().optional(),
+      failed: z.boolean().optional(),
+    }),
+  ),
 });
 type ItemForm = z.infer<typeof formSchema>;
 const Field = FormField<ItemForm>;
@@ -93,13 +104,13 @@ function ListItemEditor({
   list,
   item,
   onClose,
-  photoPicker = "multiple",
+  photos,
   onSaved,
 }: {
   list: ProjectListDefinition;
   item?: ProjectListItem;
   onClose: () => void;
-  photoPicker?: "multiple" | "single" | "hidden";
+  photos?: ProjectPhoto[];
   onSaved?: (id: string) => void;
 }) {
   const projectId = list.project_id;
@@ -110,6 +121,9 @@ function ListItemEditor({
   const tagId = useId();
   const fileInput = useRef<HTMLInputElement>(null);
   const query = useQueryClient();
+  const [photoError, setPhotoError] = useState("");
+  const photoWrite = useProjectWrite();
+  const storedPhotoIds = useRef(new Set(photos?.map(({ id }) => id)));
   const form = useForm<ItemForm>({
     resolver: zodResolver(
       formSchema.superRefine(({ values }, context) => {
@@ -136,6 +150,7 @@ function ListItemEditor({
       done_tags: item?.done_tags ?? [],
       memo: item?.memo ?? "",
       files: [],
+      photoDraft: photos?.map(({ id }) => ({ id })) ?? [],
     },
   });
 
@@ -171,8 +186,48 @@ function ListItemEditor({
           memo,
         },
       })}
-      afterSave={async (id, { files }) => {
+      afterSave={async (id, { files, photoDraft }) => {
         savedId.current = id;
+        if (photos) {
+          setPhotoError("");
+          try {
+            await saveCandidatePhotos(photoDraft, storedPhotoIds.current, {
+              remove: (photoId) =>
+                photoWrite.mutateAsync({
+                  action: "delete_list_photo",
+                  projectId,
+                  listId,
+                  id,
+                  photoId,
+                }),
+              upload: (file, uploadId) =>
+                uploadProjectPhoto(projectId, listId, id, file, uploadId),
+              reorder: (photoIds) =>
+                photoWrite.mutateAsync({
+                  action: "reorder_list_photos",
+                  projectId,
+                  listId,
+                  id,
+                  photoIds,
+                }),
+              onProgress: (next) =>
+                form.setValue("photoDraft", next, { shouldDirty: true }),
+            });
+          } catch (error) {
+            const message =
+              error instanceof Error ? error.message : "다시 시도해 주세요.";
+            setPhotoError(
+              `후보는 저장했어요. 사진을 모두 반영하지 못했어요. ${message}`,
+            );
+            throw new Error(
+              `후보는 저장했어요. 사진을 모두 반영하지 못했어요. ${message}`,
+            );
+          } finally {
+            await query.invalidateQueries({
+              queryKey: ["projects", projectId],
+            });
+          }
+        }
         for (const [index, file] of files.entries()) {
           try {
             await uploadProjectPhoto(projectId, listId, id, file);
@@ -204,6 +259,21 @@ function ListItemEditor({
         }
       }
     >
+      {candidate && photos && (
+        <Field
+          name="photoDraft"
+          label="사진"
+          showLabel={false}
+          render={({ value, onChange }) => (
+            <CandidatePhotoEditor
+              projectId={projectId}
+              photos={value}
+              onChange={onChange}
+              error={photoError}
+            />
+          )}
+        />
+      )}
       <Field
         name="title"
         label="이름"
@@ -225,7 +295,7 @@ function ListItemEditor({
             type="textarea"
             hint="줄마다 링크 하나를 입력해 주세요."
           />
-          {photoPicker !== "hidden" && (
+          {!photos && (
             <Field
               name="files"
               label="사진"
@@ -244,7 +314,7 @@ function ListItemEditor({
                     aria-hidden
                     tabIndex={-1}
                     accept="image/jpeg,image/png,image/webp"
-                    multiple={photoPicker === "multiple"}
+                    multiple
                     onBlur={onBlur}
                     onChange={(event) => {
                       onChange(Array.from(event.currentTarget.files ?? []));

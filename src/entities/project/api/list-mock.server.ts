@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { ApiError } from "@/shared/api";
 import {
   validProjectValues,
+  projectPhotoLimit,
   type ProjectListCommand,
 } from "../model/project-list.schema";
 import { projectQuantitySource } from "../model/project-list.utils";
@@ -54,7 +55,7 @@ export function listFixtures(
       type: "image/jpeg",
     });
     photoFiles.set(id, [image, image]);
-    return { id, item_id: itemId };
+    return { id, item_id: itemId, sort_order: 0 };
   });
   const gift = { key: randomUUID(), label: "답례품" };
   const call = { key: randomUUID(), label: "별도 연락" };
@@ -294,7 +295,9 @@ export function readMockLists(
   return {
     lists,
     listItems,
-    photos: store.photos.filter((photo) => itemIds.has(photo.item_id)),
+    photos: store.photos
+      .filter((photo) => itemIds.has(photo.item_id))
+      .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)),
     candidateRecipients: store.candidateRecipients.filter(({ list_id }) =>
       listIds.has(list_id),
     ),
@@ -363,6 +366,8 @@ export function writeMockList(
       command.action === "delete_list" ||
       command.action === "disconnect_list_quantity" ||
       command.action === "delete_list_item" ||
+      command.action === "delete_list_photo" ||
+      command.action === "reorder_list_photos" ||
       command.action === "set_candidate_status" ||
       command.action === "set_candidate_recipient")
   )
@@ -596,6 +601,29 @@ export function writeMockList(
       store.photoFiles.delete(photoId);
       return photoId;
     }
+    case "reorder_list_photos": {
+      if (!current || list.kind !== "candidates") throw projectListNotFound();
+      const photos = new Map(
+        store.photos
+          .filter(({ item_id }) => item_id === current.id)
+          .map((photo) => [photo.id, photo]),
+      );
+      const ordered = command.photoIds.map((photoId) => photos.get(photoId));
+      if (
+        new Set(command.photoIds).size !== ordered.length ||
+        ordered.some((photo) => !photo)
+      )
+        throw invalid();
+      ordered.push(
+        ...[...photos.values()]
+          .filter((photo) => !command.photoIds.includes(photo.id))
+          .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)),
+      );
+      ordered.forEach((photo, index) => {
+        if (photo) photo.sort_order = index;
+      });
+      return current.id;
+    }
   }
 }
 
@@ -605,6 +633,7 @@ export function saveMockListPhoto(
   listId: string,
   itemId: string,
   files: [Blob, Blob],
+  uploadId: string = randomUUID(),
 ) {
   const { lists, listItems } = readMockLists(store, projectId);
   if (
@@ -612,7 +641,36 @@ export function saveMockListPhoto(
     !listItems.some((item) => item.id === itemId && item.list_id === listId)
   )
     throw projectListNotFound();
-  const photo: ProjectPhoto = { id: randomUUID(), item_id: itemId };
+  if (
+    store.decisions.some(
+      (choice) =>
+        choice.candidate_list_id === listId && choice.status === "decided",
+    )
+  )
+    throw invalid();
+  const existing = store.photos.find(
+    (photo) => photo.item_id === itemId && photo.upload_key === uploadId,
+  );
+  if (existing) {
+    if (existing.item_id !== itemId) throw projectListNotFound();
+    return existing.id;
+  }
+  const current = store.photos.filter(({ item_id }) => item_id === itemId);
+  if (current.length >= projectPhotoLimit)
+    throw new ApiError(
+      "invalid_photo",
+      `사진은 ${projectPhotoLimit}장까지 추가할 수 있어요.`,
+    );
+  const photo: ProjectPhoto = {
+    id: randomUUID(),
+    upload_key: uploadId,
+    item_id: itemId,
+    sort_order:
+      Math.max(
+        current.length - 1,
+        ...current.map(({ sort_order }) => sort_order ?? 0),
+      ) + 1,
+  };
   store.photos.push(photo);
   store.photoFiles.set(photo.id, files);
   return photo.id;

@@ -87,6 +87,7 @@ export {
   listKinds,
   columnTypes,
   candidateStatuses,
+  projectPhotoLimit,
   projectListInput,
   projectListItemInput,
   projectListLinks,

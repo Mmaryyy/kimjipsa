@@ -12,7 +12,7 @@ import {
 import { type ProjectDetail, type projectCandidates } from "@/entities/project";
 import { cn, formatAmount, type AmountFormat } from "@/shared/lib";
 import { Button, StatusBadge, TextButton } from "@/shared/ui";
-import ChoicePhoto from "../project-choices/ChoicePhoto";
+import CandidateMedia from "./CandidateMedia";
 
 export type ChoiceCandidate = ReturnType<
   typeof projectCandidates
@@ -107,7 +107,9 @@ export default function ChoiceCards({
         }}
       >
         {candidates.map(({ item, status, votes, people }) => {
-          const photo = photos.find(({ item_id }) => item_id === item.id);
+          const candidatePhotos = photos.filter(
+            ({ item_id }) => item_id === item.id,
+          );
           return (
             <article
               key={item.id}
@@ -121,21 +123,20 @@ export default function ChoiceCards({
                   : "basis-full",
               )}
             >
-              {photos.length > 0 && (
-                <div className="relative grid aspect-[4/3] place-items-center overflow-hidden rounded-control bg-fill-quaternary text-muted-foreground">
-                  {photo ? (
-                    <ChoicePhoto
-                      projectId={data.project.id}
-                      photoId={photo.id}
-                      large
-                    />
-                  ) : (
+              {photos.length > 0 &&
+                (candidatePhotos.length ? (
+                  <CandidateMedia
+                    projectId={data.project.id}
+                    title={item.title}
+                    photos={candidatePhotos}
+                  />
+                ) : (
+                  <div className="relative grid aspect-[4/3] place-items-center overflow-hidden rounded-control bg-fill-quaternary text-muted-foreground">
                     <div className="flex items-center gap-2 text-caption">
                       <ImageIcon size={18} aria-hidden /> 사진 없음
                     </div>
-                  )}
-                </div>
-              )}
+                  </div>
+                ))}
               <div
                 className={cn(
                   "space-y-3 px-0.5 py-3",

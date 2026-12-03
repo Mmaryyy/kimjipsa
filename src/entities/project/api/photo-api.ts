@@ -16,6 +16,7 @@ export async function uploadProjectPhoto(
   listId: string,
   id: string,
   file: File,
+  uploadId?: string,
 ) {
   const [original, thumb] = await Promise.all([
     compressPhoto(file, 2000),
@@ -25,6 +26,7 @@ export async function uploadProjectPhoto(
   body.set("projectId", projectId);
   body.set("listId", listId);
   body.set("id", id);
+  if (uploadId) body.set("uploadId", uploadId);
   body.set("original", original, "photo.jpg");
   body.set("thumb", thumb, "thumb.jpg");
 
@@ -33,12 +35,17 @@ export async function uploadProjectPhoto(
     body,
     credentials: "same-origin",
   });
-  const result = await response.json();
-  if (!response.ok || result.ok !== true) {
+  const result: {
+    ok?: boolean;
+    data?: { id?: string };
+    error?: { code?: string; message?: string };
+  } = await response.json();
+  const photoId = result.data?.id;
+  if (!response.ok || !result.ok || !photoId)
     throw new ApiError(
       result.error?.code ?? "photo_upload_failed",
       result.error?.message ?? "사진을 올리지 못했어요.",
       response.status,
     );
-  }
+  return photoId;
 }

@@ -175,6 +175,7 @@ type ProjectPhotoRow = {
   created_by: string | null;
   is_ready: boolean;
   created_at: string;
+  sort_order: number;
 };
 // P2/P3/P4 migration contract. Regenerate with `supabase gen types typescript --local`
 // after applying the migration to a local Supabase instance.

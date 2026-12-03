@@ -590,6 +590,12 @@ export async function writeProject(
     (command.action === "save_task" && command.choiceId !== undefined)
   )
     throw new ApiError("project_not_found", "고르기를 찾을 수 없어요.", 404);
+  if (command.action === "reorder_list_photos")
+    throw new ApiError(
+      "project_not_found",
+      "사진 순서 변경을 아직 사용할 수 없어요.",
+      404,
+    );
   const { client } = await projectContext();
   const candidateCommand =
     command.action === "set_candidate_recipient" ||

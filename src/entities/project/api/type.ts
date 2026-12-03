@@ -129,6 +129,8 @@ export type CandidateVote = z.infer<typeof candidateVoteRow>;
 export const projectPhotoRow = z.object({
   ...identity,
   item_id: projectId,
+  sort_order: areaSortOrder.optional(),
+  upload_key: z.string().optional(),
 });
 export type ProjectListDefinition = z.infer<typeof projectListRow>;
 export type ProjectListItem = z.infer<typeof projectListItemRow>;
