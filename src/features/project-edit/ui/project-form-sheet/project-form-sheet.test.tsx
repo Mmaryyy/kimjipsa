@@ -1,3 +1,4 @@
+import type * as SharedUi from "@/shared/ui";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -7,7 +8,7 @@ import ProjectFormSheet from "./index";
 const state = vi.hoisted(() => ({ write: vi.fn(), confirm: vi.fn() }));
 vi.mock("@/entities/project/api/api", () => ({ writeProject: state.write }));
 vi.mock("@/shared/ui", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/shared/ui")>()),
+  ...(await importOriginal<typeof SharedUi>()),
   useConfirm: () => state.confirm,
   FormSheet: ({
     children,

@@ -40,8 +40,22 @@ const noColorLiterals = {
       if (typeof value !== "string") return;
       const namedColor = names.has(value.trim().toLowerCase());
       // variant/tone의 이름은 색 값이 아니라 공용 UI의 의미별 API예요.
+      let expression = node;
+      while (
+        [
+          "ConditionalExpression",
+          "LogicalExpression",
+          "JSXExpressionContainer",
+          "TSAsExpression",
+          "TSSatisfiesExpression",
+        ].includes(expression.parent?.type)
+      ) {
+        expression = expression.parent;
+      }
       const attribute =
-        node.parent?.type === "JSXAttribute" ? node.parent.name.name : null;
+        expression.parent?.type === "JSXAttribute"
+          ? expression.parent.name.name
+          : null;
       const semanticVariant = attribute === "variant" || attribute === "tone";
       const typeOnly = node.parent?.type === "TSLiteralType";
       if (

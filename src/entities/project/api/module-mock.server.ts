@@ -2,7 +2,10 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { ApiError } from "@/shared/api";
 import { mockJson } from "@/shared/server";
-import { projectQuantitySource } from "../model/project-list.utils";
+import {
+  projectCandidateTitle,
+  projectQuantitySource,
+} from "../model/project-list.utils";
 import {
   itineraryRow,
   type ProjectChoice,
@@ -320,11 +323,11 @@ export function seedProjectChoices(
     const matches: string[] = [];
     for (const [sort_order, option] of options.entries()) {
       const id = randomUUID();
-      if (option === decision.final_choice.trim()) matches.push(id);
+      if (option === decision.final_choice) matches.push(id);
       store.listItems.push({
         id,
         list_id: listId,
-        title: Array.from(option).slice(0, 100).join(""),
+        title: projectCandidateTitle(option),
         sort_order,
         status: "candidate",
         price: null,

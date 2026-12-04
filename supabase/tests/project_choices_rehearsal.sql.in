@@ -24,8 +24,8 @@ begin
    ('matched','decided',E'A\n\nB','B'),
    ('unmatched','decided',E'A\nB','옛 결과'),
    ('duplicate','decided',E'A\nA','A'),
-   ('long','decided',repeat('가',101),repeat('가',101)),
-   ('blank','discussing',E'\n A \n\nB\n',''),
+   ('long','decided',repeat('가',101)||E'\n'||repeat('😀',51),repeat('가',101)),
+   ('blank','discussing',E'\n A \n\t'||U&'\00A0\3000\FEFF'||E'\nB\n',''),
    ('hold','on_hold','','')
  ) scenarios(name,status,options,result) loop
    d:=gen_random_uuid();
@@ -56,8 +56,9 @@ begin
    if d.selected_candidate_id is not null or d.final_choice='' then raise exception 'REHEARSAL_LEGACY_RESULT'; end if;
  end loop;
  select * into d from public.project_decisions where id=(select id from choices_rehearsal_ids where name='long');
- if d.options<>repeat('가',101) or (select char_length(title) from public.project_list_items where id=d.selected_candidate_id) is distinct from 100 then raise exception 'REHEARSAL_LONG'; end if;
+ if d.options<>repeat('가',101)||E'\n'||repeat('😀',51) or (select char_length(title) from public.project_list_items where id=d.selected_candidate_id) is distinct from 100 then raise exception 'REHEARSAL_LONG'; end if;
  if (select count(*) from public.project_list_items where list_id=(select candidate_list_id from public.project_decisions where id=(select id from choices_rehearsal_ids where name='blank')))<>2 then raise exception 'REHEARSAL_BLANK_LINES'; end if;
+ if not exists(select from public.project_list_items where list_id=d.candidate_list_id and title=repeat('😀',50)) then raise exception 'REHEARSAL_UTF16'; end if;
  if not exists(select from public.project_decisions where id=(select id from choices_rehearsal_ids where name='hold') and status='on_hold') then raise exception 'REHEARSAL_HOLD'; end if;
  if not exists(select from public.project_list_items where id=(select id from choices_rehearsal_ids where name='candidate') and status='selected') then raise exception 'REHEARSAL_UNANIMOUS'; end if;
  if not exists(select from public.project_decisions where candidate_list_id=(select id from choices_rehearsal_ids where name='list') and source_ref is null) then raise exception 'REHEARSAL_SOURCE'; end if;

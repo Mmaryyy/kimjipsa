@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { Check, ChevronRight } from "lucide-react";
 import {
@@ -27,6 +27,11 @@ import ProjectTabs from "../project-header/ProjectTabs";
 import DeadlineChip from "../project-header/DeadlineChip";
 import OverviewSettings from "../project-overview/OverviewSettings";
 import ChoicePhoto from "./ChoicePhoto";
+
+function subscribeNotice(listener: () => void) {
+  window.addEventListener("storage", listener);
+  return () => window.removeEventListener("storage", listener);
+}
 
 function ChoiceRow({
   choice,
@@ -165,14 +170,19 @@ export default function ProjectChoices({
   initialTaskId?: string;
 }) {
   const query = useProject(id);
-  const [noticeHidden, setNoticeHidden] = useState(false);
-  useEffect(() => {
-    try {
-      setNoticeHidden(localStorage.getItem(`choice-merge:${id}`) === "hidden");
-    } catch {
-      setNoticeHidden(false);
-    }
-  }, [id]);
+  const [dismissedProject, setDismissedProject] = useState<string>();
+  const storedNoticeHidden = useSyncExternalStore(
+    subscribeNotice,
+    () => {
+      try {
+        return localStorage.getItem(`choice-merge:${id}`) === "hidden";
+      } catch {
+        return false;
+      }
+    },
+    () => false,
+  );
+  const noticeHidden = dismissedProject === id || storedNoticeHidden;
   const [editorOpen, setEditorOpen] = useState(Boolean(initialTaskId));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const navigation = <ProjectBackLink href="/projects" label="프로젝트 목록" />;
@@ -246,7 +256,7 @@ export default function ProjectChoices({
                   variant="gray"
                   size="sm"
                   onClick={() => {
-                    setNoticeHidden(true);
+                    setDismissedProject(id);
                     try {
                       localStorage.setItem(`choice-merge:${id}`, "hidden");
                     } catch {

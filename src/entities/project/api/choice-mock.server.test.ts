@@ -18,7 +18,8 @@ import {
   seedProjectChoices,
   writeProjectChoiceMock,
 } from "./module-mock.server";
-import { projectChoiceRow } from "./type";
+import { projectListItemInput } from "../model/project-list.schema";
+import { projectListItemRow, projectChoiceRow } from "./type";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/shared/server", () => ({ mockJson: vi.fn() }));
@@ -631,4 +632,48 @@ it("확정된 답례품의 명단을 삭제해도 선택된 후보로 수량 결
   expect(
     projectChoiceResult(choice("답례품 후보"), store.listItems, store.lists),
   ).toEqual({ kind: "quantity" });
+});
+
+it("조회는 옛 제목을 입력용 trim·최소·최대 길이로 거절하지 않는다", () => {
+  const { store } = setup();
+  for (const title of [
+    "",
+    "\t\u00a0\u3000\ufeff",
+    "😀".repeat(100),
+    "가".repeat(101),
+  ]) {
+    const item = { ...store.listItems[0], title };
+    expect(projectListItemRow.parse(item).title).toBe(title);
+    if (!title.includes("😀"))
+      expect(projectListItemInput.safeParse(item).success).toBe(false);
+  }
+});
+
+it("공백 줄·이모지 후보 이전은 원문을 보존하고 UTF-16 제목과 확정 ID를 연결한다", () => {
+  const { store, projectId } = setup();
+  const original = "😀".repeat(51);
+  const options = `\t\u00a0\u3000\ufeff\n\ufeff${original}\u3000\n${"가".repeat(101)}`;
+  store.decisions = [
+    {
+      id: projectId,
+      project_id: projectId,
+      question: "기존 후보",
+      status: "decided",
+      due_on: null,
+      options,
+      final_choice: original,
+      opinions: [],
+    },
+  ];
+  store.lists = [];
+  store.listItems = [];
+  store.candidateVotes = [];
+  seedProjectChoices(store, members);
+  const choice = projectChoiceRow.parse(store.decisions[0]);
+  expect(choice.options).toBe(options);
+  expect(store.listItems.map(({ title }) => title)).toEqual([
+    "😀".repeat(50),
+    "가".repeat(100),
+  ]);
+  expect(choice.selected_candidate_id).toBe(store.listItems[0].id);
 });

@@ -1,3 +1,4 @@
+import type * as ProjectEntity from "@/entities/project";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
@@ -10,7 +11,7 @@ const { useProject, mutate, mutateAsync } = vi.hoisted(() => ({
   mutateAsync: vi.fn(),
 }));
 vi.mock("@/entities/project", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/entities/project")>()),
+  ...(await importOriginal<typeof ProjectEntity>()),
   useProject,
   useProjectWrite: () => ({ mutate, mutateAsync }),
 }));

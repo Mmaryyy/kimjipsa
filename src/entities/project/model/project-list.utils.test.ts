@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ProjectListDefinition, ProjectListItem } from "../api/type";
 import { projectListCommand, validProjectValues } from "./project-list.schema";
 import {
+  projectCandidateTitle,
   projectCandidateEstimate,
   projectCandidateStatus,
   projectCandidateSummary,
@@ -181,4 +182,14 @@ it("PRJ-06 / r034-f1 계산할 수 없는 금액과 0원을 구분한다", () =>
   expect(
     projectCandidateSummary([unpriced, { status: "selected", total: 0 }]),
   ).toEqual({ selected: 2, estimate: 0 });
+});
+
+it("이전 후보는 JS 공백을 제거하고 서로게이트를 나누지 않은 UTF-16 100자로 자른다", () => {
+  expect(projectCandidateTitle("\t\u00a0\u3000\ufeff")).toBe("");
+  expect(projectCandidateTitle("\t\u00a0\u3000\ufeff후보\ufeff\t")).toBe(
+    "후보",
+  );
+  expect(projectCandidateTitle("가".repeat(99) + " 나")).toBe("가".repeat(99));
+  expect(projectCandidateTitle("😀".repeat(51))).toBe("😀".repeat(50));
+  expect(projectCandidateTitle("가".repeat(99) + "😀")).toBe("가".repeat(99));
 });

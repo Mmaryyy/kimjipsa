@@ -55,7 +55,7 @@ export default function CandidateMedia({
         >
           <ChoicePhoto projectId={projectId} photoId={selected.id} large />
           {photos.length > 1 && (
-            <span className="absolute right-2 bottom-2 rounded-control bg-[#000]/60 px-2 py-1 text-caption text-[#fff]">
+            <span className="absolute right-2 bottom-2 rounded-control bg-[var(--media-viewer-bg)]/60 px-2 py-1 text-caption text-[color:var(--media-viewer-fg)]">
               {startIndex + 1}/{photos.length}
             </span>
           )}
@@ -87,7 +87,7 @@ export default function CandidateMedia({
       )}
       <Dialog.Portal>
         <Dialog.Content
-          className="fixed inset-0 z-90 grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto] bg-[#000] text-[#fff] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+          className="fixed inset-0 z-90 grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto] bg-[var(--media-viewer-bg)] text-[color:var(--media-viewer-fg)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
           onKeyDown={(event) => {
             if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
             event.preventDefault();
@@ -99,7 +99,7 @@ export default function CandidateMedia({
               <Button
                 variant="gray"
                 size="icon"
-                className="bg-[#fff]/10 text-[#fff]!"
+                className="bg-[var(--media-viewer-fg)]/10 text-[color:var(--media-viewer-fg)]!"
                 aria-label="전체 화면 닫기"
               >
                 <X size={21} aria-hidden />
@@ -156,7 +156,7 @@ export default function CandidateMedia({
               <Button
                 variant="gray"
                 size="icon"
-                className="bg-[#fff]/10 text-[#fff]!"
+                className="bg-[var(--media-viewer-fg)]/10 text-[color:var(--media-viewer-fg)]!"
                 aria-label="이전 사진"
                 disabled={current === 0}
                 onClick={() => move(current - 1)}
@@ -168,15 +168,15 @@ export default function CandidateMedia({
                   key={id}
                   aria-hidden
                   className={cn(
-                    "size-1.5 rounded-full bg-[#fff]/40",
-                    index === current && "w-4 bg-[#fff]",
+                    "size-1.5 rounded-full bg-[var(--media-viewer-fg)]/40",
+                    index === current && "w-4 bg-[var(--media-viewer-fg)]",
                   )}
                 />
               ))}
               <Button
                 variant="gray"
                 size="icon"
-                className="bg-[#fff]/10 text-[#fff]!"
+                className="bg-[var(--media-viewer-fg)]/10 text-[color:var(--media-viewer-fg)]!"
                 aria-label="다음 사진"
                 disabled={current >= photos.length - 1}
                 onClick={() => move(current + 1)}

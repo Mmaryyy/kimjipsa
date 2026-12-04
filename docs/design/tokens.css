@@ -50,6 +50,8 @@
      --{v}-soft-light / --{v}-soft-dark  배경 틴트 (라이트 14% · 다크 20%)
    화면에서는 아래 모드별 시맨틱 토큰(--{v}, --{v}-text …)을 쓴다. */
 :root {
+  --media-viewer-bg: #000000;
+  --media-viewer-fg: #ffffff;
   --oauth-kakao-bg: #fee500;
   --oauth-google-bg: #ffffff;
   --oauth-google-border: #747775;

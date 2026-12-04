@@ -356,8 +356,8 @@ export function writeMockList(
   );
   if (listId && !list) throw projectListNotFound();
   const kind = command.action === "save_list" ? command.item.kind : list?.kind;
-  const module = kind === "candidates" ? "decisions" : "lists";
-  if (!project?.modules.includes(module)) throw projectListNotFound();
+  const moduleKey = kind === "candidates" ? "decisions" : "lists";
+  if (!project?.modules.includes(moduleKey)) throw projectListNotFound();
   const choice =
     list && store.decisions.find((row) => row.candidate_list_id === list.id);
   if (

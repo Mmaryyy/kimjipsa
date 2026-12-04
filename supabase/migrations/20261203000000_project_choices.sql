@@ -52,15 +52,18 @@ begin
       values(d.family_id,d.project_id,'candidates',d.question,'[]','[]',
         (select coalesce(max(sort_order)+1,0) from public.project_lists where project_id=d.project_id)) returning id into lid;
     cid:=null; match_count:=0;
-    for line in select btrim(value) as title, ordinality from regexp_split_to_table(d.options,E'\r?\n') with ordinality as option_line(value,ordinality) where btrim(value)<>'' loop
+    for line in select btrim(value,U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF') as title, ordinality from regexp_split_to_table(d.options,E'\r?\n') with ordinality as option_line(value,ordinality) where btrim(value,U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF')<>'' loop
       insert into public.project_list_items(family_id,list_id,title,status,links,"values",tags,done_tags,memo,sort_order)
-        values(d.family_id,lid,left(line.title,100),null,'{}','{}','{}','{}','',line.ordinality-1) returning id into cid;
+        values(d.family_id,lid,btrim((select string_agg(ch,'' order by n) from (
+          select ch,n,sum(1+(ascii(ch)>65535)::integer) over(order by n) as units
+          from regexp_split_to_table(left(line.title,100),'') with ordinality as characters(ch,n)
+        ) prefix where units<=100),U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF'),null,'{}','{}','{}','{}','',line.ordinality-1) returning id into cid;
       if d.status='decided' and line.title=d.final_choice then match_count:=match_count+1; end if;
     end loop;
     update public.project_decisions set candidate_list_id=lid,
       selected_candidate_id=case when d.status='decided' and match_count=1 then
         (select i.id from public.project_list_items i where i.list_id=lid and i.sort_order=(
-          select ordinality-1 from regexp_split_to_table(d.options,E'\r?\n') with ordinality as option_line(value,ordinality) where btrim(value)=d.final_choice limit 1)) end
+          select ordinality-1 from regexp_split_to_table(d.options,E'\r?\n') with ordinality as option_line(value,ordinality) where btrim(value,U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF')=d.final_choice limit 1)) end
       where id=d.id;
   end loop;
   if exists(select from public.project_decisions where candidate_list_id is null) then raise exception 'choices_migration_incomplete'; end if;
@@ -1005,7 +1008,7 @@ begin
  end loop;
  if (select count(*) from public.project_decisions)<>(select decisions+candidate_lists from choices_before_counts)
     or (select count(*) from public.project_lists where kind='candidates')<>(select candidate_lists+decisions from choices_before_counts)
-    or (select count(*) from public.project_list_items)<>(select items from choices_before_counts)+(select count(*) from public.project_decisions d cross join lateral regexp_split_to_table(d.options,E'\r?\n') as option_line(value) where d.id=any((select ids from choices_before where table_name='project_decisions')::uuid[]) and btrim(option_line.value)<>'')
+    or (select count(*) from public.project_list_items)<>(select items from choices_before_counts)+(select count(*) from public.project_decisions d cross join lateral regexp_split_to_table(d.options,E'\r?\n') as option_line(value) where d.id=any((select ids from choices_before where table_name='project_decisions')::uuid[]) and btrim(option_line.value,U&'\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF')<>'')
     or (select count(*) from public.project_photos)<>(select photos from choices_before_counts)
     or (select count(*) from public.project_candidate_votes)<>(select votes from choices_before_counts)
     or (select count(*) from public.project_candidate_recipients)<>(select recipients from choices_before_counts)

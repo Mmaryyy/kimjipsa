@@ -1,8 +1,8 @@
 import { z } from "zod";
 import {
+  candidateStatuses,
   candidateVotes,
   projectListInput,
-  projectListItemInput,
 } from "../model/project-list.schema";
 import {
   areaInput,
@@ -45,6 +45,7 @@ const choiceFields = z.object({
   task_id: projectId.nullable(),
 });
 export const decisionRow = decisionInput.extend({
+  options: z.string(),
   ...childIdentity,
   ...choiceFields.partial().shape,
   opinions: z.array(
@@ -108,9 +109,17 @@ export const projectListRow = projectListInput.safeExtend({
   ...childIdentity,
   sort_order: areaSortOrder,
 });
-export const projectListItemRow = projectListItemInput.safeExtend({
+export const projectListItemRow = z.object({
   ...identity,
   list_id: projectId,
+  title: z.string(),
+  status: z.enum(candidateStatuses).nullable(),
+  price: z.number().nullable(),
+  links: z.array(z.string()),
+  values: z.record(projectId, z.union([z.string(), z.number()])),
+  tags: z.array(projectId),
+  done_tags: z.array(projectId),
+  memo: z.string(),
   sort_order: areaSortOrder,
 });
 export const candidateRecipientRow = z.object({

@@ -161,3 +161,12 @@ export function projectCandidateSummary(
   }
   return { selected, estimate };
 }
+
+export function projectCandidateTitle(value: string) {
+  let title = "";
+  for (const character of value.trim()) {
+    if (title.length + character.length > 100) break;
+    title += character;
+  }
+  return title.trim();
+}
