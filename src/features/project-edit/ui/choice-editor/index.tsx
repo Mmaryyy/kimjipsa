@@ -82,6 +82,16 @@ export function ChoiceEditor({
           : (id) =>
               `/projects/${projectId}/choices/${id}${initialTaskId ? "?from=tasks" : ""}`
       }
+      deletion={
+        choice && !quantityLocked
+          ? {
+              command: { action: "delete_choice", projectId, id: choice.id },
+              name: choice.question,
+              description: "고르기와 후보·사진·의견을 삭제해요.",
+              deletedPath: `/projects/${projectId}/choices`,
+            }
+          : undefined
+      }
       command={({ multiple, rosterId, tagKey, ...item }) => ({
         action: "save_choice",
         projectId,

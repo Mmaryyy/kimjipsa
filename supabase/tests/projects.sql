@@ -31,14 +31,14 @@ begin
 
   set local role authenticated;
   perform set_config('request.jwt.claim.sub', owner_id::text, true);
-  project := public.write_project(jsonb_build_object('action', 'save_project', 'item', project_item,
+  project := public.write_project(jsonb_build_object('action', 'save_project', 'choicesContract', true, 'item', project_item,
     'family_id', other_household));
   if not exists(select 1 from public.projects where id = project and family_id = household) then
     raise exception 'project_used_untrusted_family';
   end if;
   begin
     perform public.write_project(jsonb_build_object(
-      'action', 'save_project', 'id', project,
+      'action', 'save_project', 'choicesContract', true, 'id', project,
       'item', project_item || jsonb_build_object('description', repeat('가', 1001))
     ));
     raise exception 'long_project_description_allowed';
@@ -95,7 +95,7 @@ begin
     raise exception 'task_completion_not_idempotent';
   end if;
 
-  other_project := public.write_project(jsonb_build_object('action', 'save_project', 'item', project_item));
+  other_project := public.write_project(jsonb_build_object('action', 'save_project', 'choicesContract', true, 'item', project_item));
   if (select sort_order from public.projects where id = other_project)
     <> (select sort_order + 1 from public.projects where id = project) then
     raise exception 'projects_not_ordered_by_creation';

@@ -238,6 +238,7 @@ export type ExpenseInput = z.infer<typeof expenseFields>;
 const child = { projectId, id: projectId.optional() };
 const existing = { projectId, id: projectId };
 export const projectChoiceCommand = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("delete_choice"), ...existing }),
   z.object({
     action: z.literal("save_choice"),
     ...child,

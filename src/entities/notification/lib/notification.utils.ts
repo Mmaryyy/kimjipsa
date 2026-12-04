@@ -36,7 +36,7 @@ export function notificationMessage(notification: Notification) {
       notification.payload;
     const labels = {
       task: "할 일 마감",
-      decision: "결정 기한",
+      decision: "고르기 기한",
       reservation_cancel: "무료 취소 마감",
       reservation_payment: "결제 마감",
     };
@@ -68,9 +68,9 @@ export function notificationTarget({ kind, payload }: Notification) {
       payload.deadlineKind === "task"
         ? "tasks"
         : payload.deadlineKind === "decision"
-          ? "decisions"
+          ? "choices"
           : "reservations";
-    return `/projects/${payload.projectId}/${section}`;
+    return `/projects/${payload.projectId}/${section}${payload.deadlineKind === "decision" && payload.projectItemId ? `/${payload.projectItemId}` : ""}`;
   }
   if (payload.eventId && kind !== "event_deleted" && !payload.eventDeleted)
     return `${eventRoutes.calendar}?event=${encodeURIComponent(notificationEventId(payload)!)}`;

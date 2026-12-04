@@ -13,7 +13,7 @@ export const fetchProject = (id: string, signal?: AbortSignal) =>
     signal,
   );
 export const writeProject = (command: ProjectCommand) =>
-  request<{ id: string }>(route, command);
+  request<{ id: string }>(route, { ...command, choicesContract: true });
 
 export const fetchHomeDeadlines = (signal?: AbortSignal) =>
   request<HomeDeadline[]>(

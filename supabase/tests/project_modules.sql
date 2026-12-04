@@ -30,11 +30,13 @@ begin
 
   set local role authenticated;
   perform set_config('request.jwt.claim.sub', owner_id::text, true);
-  project := public.write_project(jsonb_build_object('action', 'save_project', 'item',
+  project := public.write_project(jsonb_build_object('action', 'save_project', 'choicesContract', true, 'item',
     '{"title":"여행","description":"","status":"active","modules":["decisions","reservations","itinerary"]}'::jsonb));
-  decision := public.write_project_module(jsonb_build_object('action', 'save_decision', 'projectId', project,
-    'item', jsonb_build_object('question', '어디로 갈까요?', 'status', 'discussing', 'options', '', 'final_choice', '',
-      'opinions', jsonb_build_array(jsonb_build_object('user_id', member_id, 'opinion', '파리')))));
+  decision := public.write_project_choice(jsonb_build_object('action','save_choice','projectId',project,
+    'item',jsonb_build_object('question','어디로 갈까요?','area_id',null,'task_id',null,'due_on',null)));
+  perform set_config('request.jwt.claim.sub',member_id::text,true);
+  perform public.write_project_choice(jsonb_build_object('action','save_choice_opinion','projectId',project,'id',decision,'item',jsonb_build_object('opinion','파리')));
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
   reservation := public.write_project_module(jsonb_build_object('action', 'save_reservation', 'projectId', project,
     'item', '{"title":"호텔","kind":"lodging","status":"booked","starts_on":"2027-04-28",
       "reference_no":"","links":[],"total_amount":10,"paid_amount":10,"memo":""}'::jsonb));
@@ -50,8 +52,8 @@ begin
     or exists (select from public.project_itinerary where id = stop)
   then raise exception 'other_family_module_data_exposed'; end if;
   begin
-    perform public.write_project_module(jsonb_build_object(
-      'action', 'delete_decision', 'projectId', project, 'id', decision));
+    perform public.write_project_choice(jsonb_build_object(
+      'action', 'delete_choice', 'projectId', project, 'id', decision));
     raise exception 'other_family_module_write_allowed';
   exception when raise_exception then
     if sqlerrm <> 'project_not_found' then raise; end if;

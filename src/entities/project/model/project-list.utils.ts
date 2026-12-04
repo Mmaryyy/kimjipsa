@@ -118,6 +118,7 @@ export function projectChoiceResult(
     | "final_choice"
   >,
   items: ProjectListItem[],
+  lists: ProjectListDefinition[] = [],
 ) {
   if (choice.status !== "decided") return null;
   if (choice.selected_candidate_id) {
@@ -130,7 +131,16 @@ export function projectChoiceResult(
       ? ({ kind: "candidate", candidate } as const)
       : ({ kind: "missing" } as const);
   }
-  if (choice.decided_at) return { kind: "quantity" } as const;
+  if (
+    lists.some(
+      (list) => list.id === choice.candidate_list_id && list.quantity_list_id,
+    ) ||
+    items.some(
+      (item) =>
+        item.list_id === choice.candidate_list_id && item.status === "selected",
+    )
+  )
+    return { kind: "quantity" } as const;
   if (choice.final_choice)
     return { kind: "legacy", text: choice.final_choice } as const;
   return { kind: "missing" } as const;

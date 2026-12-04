@@ -44,7 +44,17 @@ function ProjectFormSheet<T extends FieldValues>({
   command,
   deletion,
 }: Props<T>) {
-  const write = useProjectWrite();
+  const write = useProjectWrite((completed) => {
+    if (!deletion || completed.action !== deletion.command.action) return;
+    if (deletion.deletedPath) {
+      // Replace the sheet entry before refetch can unmount it and pop history.
+      window.history.replaceState(
+        { ...window.history.state, formSheet: undefined },
+        "",
+      );
+      window.location.replace(deletion.deletedPath);
+    } else (deletion.onDeleted ?? onClose)();
+  });
   const confirm = useConfirm();
   const [error, setError] = useState("");
   const { isDirty, isSubmitting } = form.formState;
@@ -52,17 +62,13 @@ function ProjectFormSheet<T extends FieldValues>({
 
   async function remove() {
     if (!deletion) return;
-    const deleted = await confirm({
+    await confirm({
       title: `${deletion.name} 삭제`,
       description: deletion.description,
       confirmLabel: "삭제",
       destructive: true,
       onConfirm: () => write.mutateAsync(deletion.command),
     });
-    if (deleted) {
-      if (deletion.deletedPath) window.location.replace(deletion.deletedPath);
-      else (deletion.onDeleted ?? onClose)();
-    }
   }
 
   return (

@@ -95,11 +95,23 @@ export async function saveProjectPhoto(request: Request) {
 
   if (!context) throw projectListNotFound();
   const { client, familyId } = context;
-  const reservation = await client.rpc("write_project_list", {
-    payload: { ...target, action: "reserve_list_photo" },
+  const reservation = await client.rpc("write_project_choice", {
+    payload: {
+      ...target,
+      action: "reserve_list_photo",
+      uploadId: uploadId ?? crypto.randomUUID(),
+    },
   });
   throwDatabaseError(reservation.error, projectWriteErrors);
   const id = z.uuid().parse(reservation.data);
+  const ready = await client
+    .from("project_photos")
+    .select("id,is_ready")
+    .eq("id", id)
+    .eq("item_id", target.id)
+    .maybeSingle();
+  throwDatabaseError(ready.error);
+  if (ready.data?.is_ready) return { id };
   const storage = client.storage.from(bucket);
   const base = `${familyId}/${target.id}/${id}`;
   try {
@@ -108,19 +120,26 @@ export async function saveProjectPhoto(request: Request) {
       storage.upload(`${base}-thumb.jpg`, thumb, { contentType: "image/jpeg" }),
     ]);
     if (
-      uploads.some(
-        (upload) => upload.status === "rejected" || upload.value.error,
-      )
+      uploads.some((upload) => {
+        if (upload.status === "rejected") return true;
+        const error = upload.value.error;
+        if (!error) return false;
+        const exists =
+          error.status === 409 ||
+          error.statusCode === "409" ||
+          ("code" in error && error.code === "ResourceAlreadyExists");
+        return !exists;
+      })
     ) {
       const [status, message] = projectWriteErrors.photo_upload_failed;
       throw new ApiError("photo_upload_failed", message, status);
     }
-    const finalized = await client.rpc("write_project_list", {
+    const finalized = await client.rpc("write_project_choice", {
       payload: { ...target, action: "finalize_list_photo", photoId: id },
     });
     throwDatabaseError(finalized.error, projectWriteErrors);
   } catch (error) {
-    const removed = await client.rpc("write_project_list", {
+    const removed = await client.rpc("write_project_choice", {
       payload: { ...target, action: "cancel_list_photo", photoId: id },
     });
     if (removed.error?.message !== "project_not_found")

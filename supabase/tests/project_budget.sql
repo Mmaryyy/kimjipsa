@@ -25,7 +25,7 @@ begin
 
   set local role authenticated;
   perform set_config('request.jwt.claim.sub', owner_id::text, true);
-  project := public.write_project(jsonb_build_object('action', 'save_project', 'item',
+  project := public.write_project(jsonb_build_object('action', 'save_project', 'choicesContract', true, 'item',
     '{"title":"여행","description":"","status":"active","modules":["budget"]}'::jsonb));
   command := jsonb_build_object('action', 'save_expense', 'projectId', project, 'budget_limit', 10000,
     'item', jsonb_build_object('title', '예약금', 'actual_amount', 3000, 'paid_on', '2026-11-25',

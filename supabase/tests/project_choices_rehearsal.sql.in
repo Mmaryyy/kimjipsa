@@ -1,0 +1,67 @@
+-- TEMPLATE ONLY. Generate the complete rollback-only rehearsal with scripts/rehearse-project-choices.mjs.
+-- User runs the generated file as one batch in a disposable remote clone with the old schema.
+begin;
+create temporary table choices_rehearsal_guard(value boolean) on commit drop;
+create function pg_temp.reject_choices_rehearsal_commit() returns trigger language plpgsql as $$
+begin raise exception 'REHEARSAL_COMMIT_FORBIDDEN'; end $$;
+create constraint trigger choices_rehearsal_never_commit after insert on choices_rehearsal_guard
+  deferrable initially deferred for each row execute function pg_temp.reject_choices_rehearsal_commit();
+insert into choices_rehearsal_guard values(true);
+create temporary table choices_rehearsal_ids(name text primary key,id uuid not null) on commit drop;
+do $$
+declare actor uuid:=gen_random_uuid(); partner uuid:=gen_random_uuid(); family uuid:=gen_random_uuid(); project uuid:=gen_random_uuid();
+  d uuid; list uuid:=gen_random_uuid(); candidate uuid:=gen_random_uuid(); scenario record;
+begin
+ if exists(select from information_schema.columns where table_schema='public' and table_name='project_decisions' and column_name='candidate_list_id') then raise exception 'REHEARSAL_REQUIRES_PRE_CUTOVER_SCHEMA'; end if;
+ insert into auth.users(id) values(actor),(partner);
+ insert into public.users(id,provider,provider_user_id,display_name,terms_accepted_at,privacy_accepted_at,terms_version)
+ values(actor,'google',actor::text,'리허설1',now(),now(),'test'),(partner,'google',partner::text,'리허설2',now(),now(),'test');
+ insert into public.families(id,name) values(family,'고르기 리허설');
+ insert into public.memberships(user_id,family_id,role) values(actor,family,'admin'),(partner,family,'member');
+ insert into public.projects(id,family_id,title,modules,created_by) values(project,family,'리허설',array['lists'],actor);
+ insert into choices_rehearsal_ids values('project',project);
+ for scenario in select * from (values
+   ('matched','decided',E'A\n\nB','B'),
+   ('unmatched','decided',E'A\nB','옛 결과'),
+   ('duplicate','decided',E'A\nA','A'),
+   ('long','decided',repeat('가',101),repeat('가',101)),
+   ('blank','discussing',E'\n A \n\nB\n',''),
+   ('hold','on_hold','','')
+ ) scenarios(name,status,options,result) loop
+   d:=gen_random_uuid();
+   insert into public.project_decisions(id,family_id,project_id,question,status,options,final_choice,source_ref)
+     values(d,family,project,scenario.name,scenario.status,scenario.options,scenario.result,'rehearsal/'||d);
+   insert into choices_rehearsal_ids values(scenario.name,d);
+ end loop;
+ insert into public.project_lists(id,family_id,project_id,kind,name,columns,tags,sort_order)
+   values(list,family,project,'candidates','옛 목록','[]','[]',0);
+ insert into public.project_list_items(id,family_id,list_id,title,status,links,"values",tags,done_tags,memo,sort_order)
+   values(candidate,family,list,'모두 좋아요',null,'{}','{}','{}','{}','',0);
+ insert into public.project_candidate_votes(family_id,candidate_id,user_id,vote) values(family,candidate,actor,'up'),(family,candidate,partner,'up');
+ insert into choices_rehearsal_ids values('list',list),('candidate',candidate);
+end $$;
+
+-- REHEARSAL_MIGRATION_BODY
+
+-- Running this template without the generator fails before any commit is possible.
+do $$
+declare project uuid; d public.project_decisions; candidate uuid;
+begin
+ select id into project from choices_rehearsal_ids where name='project';
+ if (select count(*) from public.project_decisions where project_id=project)<>7 then raise exception 'REHEARSAL_COUNT'; end if;
+ if not exists(select from public.projects where id=project and choice_merge_notice and 'decisions'=any(modules) and 'lists'=any(modules)) then raise exception 'REHEARSAL_MODULES'; end if;
+ select * into d from public.project_decisions where id=(select id from choices_rehearsal_ids where name='matched');
+ if (select title from public.project_list_items where id=d.selected_candidate_id) is distinct from 'B' then raise exception 'REHEARSAL_MATCH'; end if;
+ for d in select * from public.project_decisions where id in(select id from choices_rehearsal_ids where name in('unmatched','duplicate')) loop
+   if d.selected_candidate_id is not null or d.final_choice='' then raise exception 'REHEARSAL_LEGACY_RESULT'; end if;
+ end loop;
+ select * into d from public.project_decisions where id=(select id from choices_rehearsal_ids where name='long');
+ if d.options<>repeat('가',101) or (select char_length(title) from public.project_list_items where id=d.selected_candidate_id) is distinct from 100 then raise exception 'REHEARSAL_LONG'; end if;
+ if (select count(*) from public.project_list_items where list_id=(select candidate_list_id from public.project_decisions where id=(select id from choices_rehearsal_ids where name='blank')))<>2 then raise exception 'REHEARSAL_BLANK_LINES'; end if;
+ if not exists(select from public.project_decisions where id=(select id from choices_rehearsal_ids where name='hold') and status='on_hold') then raise exception 'REHEARSAL_HOLD'; end if;
+ if not exists(select from public.project_list_items where id=(select id from choices_rehearsal_ids where name='candidate') and status='selected') then raise exception 'REHEARSAL_UNANIMOUS'; end if;
+ if not exists(select from public.project_decisions where candidate_list_id=(select id from choices_rehearsal_ids where name='list') and source_ref is null) then raise exception 'REHEARSAL_SOURCE'; end if;
+ raise notice 'CHOICES_REHEARSAL_OK: 7 choices; exact/legacy/duplicate/blank/long/list/votes/modules verified';
+end $$;
+select 'CHOICES_REHEARSAL_OK_PENDING_ROLLBACK' as rehearsal_result;
+rollback;

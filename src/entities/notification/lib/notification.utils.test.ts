@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { notificationMessage, notificationEventId } from "./notification.utils";
+import {
+  notificationMessage,
+  notificationEventId,
+  notificationTarget,
+} from "./notification.utils";
 import type { Notification } from "../model/notification.schema";
 it("CAL-11 SCN-CAL-5 시작 전 알림은 제목과 시작 시각을 보여 준다", () => {
   const notification: Notification = {
@@ -45,4 +49,23 @@ it("CAL-14 CAL-09 알림 이동 주소에 원래 회차 날짜를 담아요", ()
     notificationEventId({ eventId: "series", occurrenceDate: "2026-10-16" }),
   ).toBe("series~2026-10-16");
   expect(notificationEventId({ eventId: "single" })).toBe("single");
+});
+
+it("고르기 마감은 상세로 이동하고 항목 ID가 없는 옛 알림은 목록으로 이동한다", () => {
+  const base: Notification = {
+    id: "notice",
+    user_id: "user",
+    family_id: "family",
+    kind: "project_decision_due",
+    read_at: null,
+    created_at: "2026-12-03T00:00:00Z",
+    payload: { projectId: "project", deadlineKind: "decision" },
+  };
+  expect(notificationTarget(base)).toBe("/projects/project/choices");
+  expect(
+    notificationTarget({
+      ...base,
+      payload: { ...base.payload, projectItemId: "choice" },
+    }),
+  ).toBe("/projects/project/choices/choice");
 });

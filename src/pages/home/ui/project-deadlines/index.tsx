@@ -14,7 +14,7 @@ import {
 
 const presentation = {
   task: { section: "tasks", label: "할 일" },
-  decision: { section: "decisions", label: "결정" },
+  decision: { section: "choices", label: "고르기" },
   reservation_cancel: {
     section: "reservations",
     label: "예약",
@@ -75,7 +75,7 @@ export default function ProjectDeadlines({
             return (
               <li key={`${row.kind}:${row.id}`}>
                 <Link
-                  href={`/projects/${row.projectId}/${section}`}
+                  href={`/projects/${row.projectId}/${section}${row.kind === "decision" ? `/${row.id}` : ""}`}
                   className="flex min-h-11 items-center gap-3 py-2.5"
                 >
                   <div className="min-w-0 flex-1">

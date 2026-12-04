@@ -66,6 +66,12 @@ import {
 export const projectWriteErrors = {
   unauthorized: [401, "로그인이 필요해요."],
   family_required: [403, "가정에 먼저 참여해 주세요."],
+  choices_reload_required: [409, "화면을 새로고침한 뒤 다시 시도해 주세요."],
+  state_conflict: [
+    409,
+    "다른 변경이 있어요. 새로고침한 뒤 다시 시도해 주세요.",
+  ],
+  invalid_photo: [400, "사진은 10장까지 추가할 수 있어요."],
   project_not_found: [404, "프로젝트 항목을 찾을 수 없어요."],
   photo_upload_failed: [502, "사진을 올리지 못했어요. 다시 시도해 주세요."],
   project_columns_in_use: [
@@ -373,9 +379,8 @@ export async function readProject(rawId: string): Promise<ProjectDetail> {
             .from("project_decisions")
             .select(
               `
-              *,
-              opinions:project_decision_opinions(id,user_id,opinion,
-                reactions:project_decision_opinion_reactions(user_id,reaction))
+              id,project_id,question,status,due_on,options,final_choice,candidate_list_id,selected_candidate_id,decided_at,decided_by,area_id,task_id,
+              opinions:project_decision_opinions(id,user_id,opinion)
             `,
             )
             .eq("family_id", familyId)
@@ -408,7 +413,7 @@ export async function readProject(rawId: string): Promise<ProjectDetail> {
             .range(from, to),
         )
       : [],
-    modules.includes("lists")
+    modules.includes("lists") || modules.includes("decisions")
       ? allRows((from, to) =>
           client
             .from("project_lists")
@@ -420,7 +425,7 @@ export async function readProject(rawId: string): Promise<ProjectDetail> {
             .range(from, to),
         )
       : [],
-    modules.includes("lists")
+    modules.includes("lists") || modules.includes("decisions")
       ? allRows((from, to) =>
           client
             .from("project_list_items")
@@ -432,7 +437,7 @@ export async function readProject(rawId: string): Promise<ProjectDetail> {
             .range(from, to),
         )
       : [],
-    modules.includes("lists")
+    modules.includes("decisions")
       ? allRows((from, to) =>
           client
             .from("project_candidate_recipients")
@@ -446,7 +451,7 @@ export async function readProject(rawId: string): Promise<ProjectDetail> {
             .range(from, to),
         )
       : [],
-    modules.includes("lists")
+    modules.includes("decisions")
       ? allRows((from, to) =>
           client
             .from("project_candidate_votes")
@@ -460,16 +465,17 @@ export async function readProject(rawId: string): Promise<ProjectDetail> {
             .range(from, to),
         )
       : [],
-    modules.includes("lists")
+    modules.includes("decisions")
       ? allRows((from, to) =>
           client
             .from("project_photos")
             .select(
-              "id,item_id,project_list_items!inner(project_lists!inner(project_id))",
+              "id,item_id,sort_order,project_list_items!inner(project_lists!inner(project_id))",
             )
             .eq("family_id", familyId)
             .eq("project_list_items.project_lists.project_id", id)
             .eq("is_ready", true)
+            .order("sort_order")
             .order("created_at")
             .order("id")
             .range(from, to),
@@ -585,29 +591,30 @@ export async function writeProject(
       ),
     };
   }
-  if (
-    isChoiceCommand(command) ||
-    (command.action === "save_task" && command.choiceId !== undefined)
-  )
-    throw new ApiError("project_not_found", "고르기를 찾을 수 없어요.", 404);
-  if (command.action === "reorder_list_photos")
-    throw new ApiError(
-      "project_not_found",
-      "사진 순서 변경을 아직 사용할 수 없어요.",
-      404,
-    );
   const { client } = await projectContext();
-  const candidateCommand =
-    command.action === "set_candidate_recipient" ||
-    command.action === "set_candidate_vote" ||
-    command.action === "set_candidate_status" ||
-    (command.action === "save_list_item" && command.preserveStatus);
-  const rpc = candidateCommand
-    ? "write_project_candidate"
-    : isBudgetCommand(command)
-      ? "write_project_budget"
-      : isListCommand(command)
-        ? "write_project_list"
+  if (
+    (isChoiceCommand(command) ||
+      isListCommand(command) ||
+      command.action === "save_project") &&
+    !(
+      raw &&
+      typeof raw === "object" &&
+      "choicesContract" in raw &&
+      raw.choicesContract === true
+    )
+  )
+    throw new ApiError(
+      "choices_reload_required",
+      "화면을 새로고침한 뒤 다시 시도해 주세요.",
+      409,
+    );
+  const rpc =
+    isChoiceCommand(command) ||
+    isListCommand(command) ||
+    (command.action === "save_task" && command.choiceId !== undefined)
+      ? "write_project_choice"
+      : isBudgetCommand(command)
+        ? "write_project_budget"
         : isModuleCommand(command)
           ? "write_project_module"
           : "write_project";
@@ -616,13 +623,9 @@ export async function writeProject(
     command.action === "set_decision_opinion_reaction";
   const { data, error } = await client.rpc(
     opinionCommand ? "write_project_decision_opinion" : rpc,
-    { payload: command },
+    { payload: { ...command, choicesContract: true } },
   );
-  if (
-    rpc === "write_project_list" &&
-    error?.message === "project_columns_in_use" &&
-    error.details
-  ) {
+  if (error?.message === "project_columns_in_use" && error.details) {
     throw new ApiError(
       error.message,
       `기존 칸 값을 먼저 수정해 주세요. 해당 항목은 ${error.details}예요.`,

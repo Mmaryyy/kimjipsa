@@ -143,9 +143,10 @@ function ChoiceDetail({
     projectCandidates(list, data);
   const active =
     candidates.find(({ item }) => item.id === currentId) ?? candidates[0];
-  const result = projectChoiceResult(choice, data.listItems);
+  const result = projectChoiceResult(choice, data.listItems, data.lists);
   const quantityResult = result?.kind === "quantity";
   const quantity = Boolean(list.quantity_list_id) || quantityResult;
+  const missingQuantitySource = quantityResult && !source;
   const selected = candidates.filter(({ item }) => item.status === "selected");
   const { estimate } = projectCandidateSummary(selected);
   const unassigned = people.filter(({ id }) => !assignedTo.has(id)).length;
@@ -416,13 +417,15 @@ function ChoiceDetail({
                   </p>
                 )}
                 <p className="break-keep wrap-anywhere text-title font-semibold tabular-nums">
-                  {estimate === null &&
-                  selected.some(
-                    ({ people, item }) =>
-                      people.length > 0 && item.price === null,
-                  )
-                    ? "가격 미정"
-                    : formatAmount(estimate ?? 0, amountFormat)}
+                  {missingQuantitySource
+                    ? selected.map(({ item }) => item.title).join(" · ")
+                    : estimate === null &&
+                        selected.some(
+                          ({ people, item }) =>
+                            people.length > 0 && item.price === null,
+                        )
+                      ? "가격 미정"
+                      : formatAmount(estimate ?? 0, amountFormat)}
                 </p>
                 {quantityResult && resultCaption && (
                   <p className="text-caption text-muted-foreground">
@@ -440,7 +443,8 @@ function ChoiceDetail({
                 </TextButton>
               )}
             </div>
-            {estimate !== null &&
+            {!missingQuantitySource &&
+              estimate !== null &&
               selected.some(
                 ({ people, item }) => people.length > 0 && item.price === null,
               ) && (
@@ -455,7 +459,9 @@ function ChoiceDetail({
               </p>
             ) : (
               <p className="text-caption text-muted-foreground">
-                수량 기준 명단 없음
+                {missingQuantitySource
+                  ? "수량 기준 명단이 없어 배정 인원과 총액을 표시할 수 없어요."
+                  : "수량 기준 명단 없음"}
               </p>
             )}
             {unassigned > 0 && (
@@ -463,7 +469,7 @@ function ChoiceDetail({
                 아직 정하지 않은 사람 {unassigned}명
               </p>
             )}
-            {result && selected.length > 0 && (
+            {result && !missingQuantitySource && selected.length > 0 && (
               <ul className="mt-2 divide-y divide-border">
                 {selected.map(({ item, people, total }) => (
                   <li
@@ -507,7 +513,7 @@ function ChoiceDetail({
             </TextButton>
           </div>
         )}
-        {previousSelections.length > 0 && (
+        {!quantityResult && previousSelections.length > 0 && (
           <div className="rounded-control bg-fill-quaternary p-3 text-body-sm">
             <p className="text-caption text-muted-foreground">기존 선택 이력</p>
             <p className="wrap-anywhere">

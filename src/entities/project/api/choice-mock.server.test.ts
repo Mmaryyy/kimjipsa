@@ -79,7 +79,9 @@ it("사진은 후보마다 10장까지만 저장하며 같은 업로드의 재�
     listId,
     otherId,
     files,
+    uploadKey,
   );
+  expect(otherPhoto).not.toBe(retryId);
   expect(() =>
     writeMockList(
       store,
@@ -325,7 +327,9 @@ it("답례품은 미배정 인원이 있어도 확정하고 명단과 고르기 
   ).toHaveLength(2);
   expect(data.people.length - data.assignedTo.size).toBe(1);
   write({ action: "finish_choice", projectId, id: gift.id, candidateId: null });
-  expect(projectChoiceResult(choice("답례품 후보"), store.listItems)).toEqual({
+  expect(
+    projectChoiceResult(choice("답례품 후보"), store.listItems, store.lists),
+  ).toEqual({
     kind: "quantity",
   });
   store.projects[0].modules = ["decisions"];
@@ -540,4 +544,91 @@ it("할 일 연결은 한 고르기에만 저장하고 완료 후 다시 골라�
   expect(store.tasks.find(({ id }) => id === task.id)?.status).toBe("done");
   taskWrite({ action: "delete_task", projectId, id: task.id });
   expect(choice("예식 시간대는?").task_id).toBeNull();
+});
+
+it("정한 후보가 사라진 일반 고르기를 답례품으로 표시하지 않는다", () => {
+  const { store, choice } = setup();
+  const row = choice("상견례 장소");
+  const items = store.listItems.filter(
+    (item) => item.id !== row.selected_candidate_id,
+  );
+  expect(projectChoiceResult(row, items, store.lists)).toEqual({
+    kind: "missing",
+  });
+});
+
+it("진행 중 고르기를 삭제하면 연결 후보 목록도 함께 삭제한다", () => {
+  const { store, projectId, choice, write } = setup();
+  const row = choice("답례품 후보");
+  write({ action: "delete_choice", projectId, id: row.id });
+  expect(store.decisions.some(({ id }) => id === row.id)).toBe(false);
+  expect(store.lists.some(({ id }) => id === row.candidate_list_id)).toBe(
+    false,
+  );
+  expect(
+    store.listItems.some(({ list_id }) => list_id === row.candidate_list_id),
+  ).toBe(false);
+});
+
+it("옛 결과 글은 재개해도 저장하고 진행 중에는 결과 카드에 표시하지 않는다", () => {
+  const { store, choice, write, projectId } = setup();
+  const row = choice("신혼여행지");
+  write({
+    action: "reopen_choice",
+    projectId,
+    id: row.id,
+    expectedDecisionAt: row.decided_at,
+  });
+  const reopened = choice("신혼여행지");
+  expect(reopened.final_choice).toBe(row.final_choice);
+  expect(
+    projectChoiceResult(reopened, store.listItems, store.lists),
+  ).toBeNull();
+});
+
+it("확정 뒤 명단 태그가 삭제돼도 후보 선택은 유지하고 배정만 정리한다", () => {
+  const { store, choice, write, projectId, owner } = setup();
+  const gift = choice("답례품 후보");
+  const list = store.lists.find(({ id }) => id === gift.candidate_list_id)!;
+  const roster = store.lists.find(({ id }) => id === list.quantity_list_id)!;
+  const selected = store.listItems
+    .filter((item) => item.list_id === list.id && item.status === "selected")
+    .map(({ id }) => id);
+  write({ action: "finish_choice", projectId, id: gift.id, candidateId: null });
+  writeMockList(
+    store,
+    {
+      action: "save_list",
+      projectId,
+      id: roster.id,
+      item: { ...roster, tags: [] },
+    },
+    owner,
+  );
+  expect(
+    store.listItems
+      .filter((item) => selected.includes(item.id))
+      .every(({ status }) => status === "selected"),
+  ).toBe(true);
+  expect(
+    store.candidateRecipients.filter(({ list_id }) => list_id === list.id),
+  ).toEqual([]);
+});
+
+it("확정된 답례품의 명단을 삭제해도 선택된 후보로 수량 결과를 표시한다", () => {
+  const { store, choice, write, projectId, owner } = setup();
+  const gift = choice("답례품 후보");
+  const list = store.lists.find(({ id }) => id === gift.candidate_list_id)!;
+  const rosterId = list.quantity_list_id;
+  if (!rosterId) throw new Error("답례품 명단이 필요해요.");
+  write({ action: "finish_choice", projectId, id: gift.id, candidateId: null });
+  writeMockList(
+    store,
+    { action: "delete_list", projectId, id: rosterId },
+    owner,
+  );
+  expect(list.quantity_list_id).toBeNull();
+  expect(
+    projectChoiceResult(choice("답례품 후보"), store.listItems, store.lists),
+  ).toEqual({ kind: "quantity" });
 });

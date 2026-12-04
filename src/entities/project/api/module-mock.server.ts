@@ -415,6 +415,15 @@ export function writeProjectChoiceMock(
   if (!choice || !list) throw missing();
 
   switch (command.action) {
+    case "delete_choice":
+      if (choice.status === "decided") throw invalid();
+      writeMockList(
+        store,
+        { action: "delete_list", projectId: project_id, id: list.id },
+        actor,
+      );
+      store.decisions = store.decisions.filter((row) => row.id !== choice.id);
+      break;
     case "save_choice": {
       const quantity = command.quantity;
       if (

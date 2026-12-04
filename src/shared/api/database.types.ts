@@ -50,6 +50,7 @@ type InventoryMetaRow = {
   icon_value?: string;
 };
 type ProjectRow = {
+  choice_merge_notice: boolean;
   id: string;
   family_id: string;
   title: string;
@@ -92,7 +93,7 @@ type ProjectDecisionRow = ProjectChildRow & {
   due_on: string | null;
   options: string;
   final_choice: string;
-  candidate_list_id: string | null;
+  candidate_list_id: string;
   selected_candidate_id: string | null;
   decided_at: string | null;
   decided_by: string | null;
@@ -176,6 +177,7 @@ type ProjectPhotoRow = {
   is_ready: boolean;
   created_at: string;
   sort_order: number;
+  upload_key: string | null;
 };
 // P2/P3/P4 migration contract. Regenerate with `supabase gen types typescript --local`
 // after applying the migration to a local Supabase instance.
@@ -604,6 +606,7 @@ export type Database<
       frequent_cart_items: { Args: Record<string, never>; Returns: CartRow[] };
       undo_cart_restock: { Args: { token: string }; Returns: Json };
       write_project_budget: { Args: { payload: Json }; Returns: string };
+      write_project_choice: { Args: { payload: Json }; Returns: string };
       write_project_candidate: { Args: { payload: Json }; Returns: string };
       write_project_list: { Args: { payload: Json }; Returns: string };
       write_project_module: { Args: { payload: Json }; Returns: string };

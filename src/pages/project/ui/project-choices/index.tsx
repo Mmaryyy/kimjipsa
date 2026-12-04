@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Check, ChevronRight } from "lucide-react";
 import {
@@ -38,7 +38,7 @@ function ChoiceRow({
   const candidates = data.listItems.filter(
     ({ list_id }) => list_id === choice.candidate_list_id,
   );
-  const result = projectChoiceResult(choice, candidates);
+  const result = projectChoiceResult(choice, candidates, data.lists);
   const title =
     result?.kind === "candidate"
       ? result.candidate.title
@@ -165,6 +165,14 @@ export default function ProjectChoices({
   initialTaskId?: string;
 }) {
   const query = useProject(id);
+  const [noticeHidden, setNoticeHidden] = useState(false);
+  useEffect(() => {
+    try {
+      setNoticeHidden(localStorage.getItem(`choice-merge:${id}`) === "hidden");
+    } catch {
+      setNoticeHidden(false);
+    }
+  }, [id]);
   const [editorOpen, setEditorOpen] = useState(Boolean(initialTaskId));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const navigation = <ProjectBackLink href="/projects" label="프로젝트 목록" />;
@@ -228,11 +236,27 @@ export default function ProjectChoices({
           <EmptyState message="고르기 구성 요소가 꺼져 있어요." />
         ) : (
           <>
-            {data.project.choice_merge_notice && (
-              <p className="rounded-control bg-fill-quaternary p-3 text-caption text-muted-foreground">
-                기존 결정과 후보 목록을 고르기에 모았어요. 이전에 숨겨 둔 항목도
-                표시돼요.
-              </p>
+            {data.project.choice_merge_notice && !noticeHidden && (
+              <div className="space-y-2 rounded-control bg-fill-quaternary p-3 text-caption text-muted-foreground">
+                <p>
+                  기존 결정과 후보 목록을 고르기에 모았어요. 이전에 숨겨 둔
+                  항목도 표시돼요.
+                </p>
+                <Button
+                  variant="gray"
+                  size="sm"
+                  onClick={() => {
+                    setNoticeHidden(true);
+                    try {
+                      localStorage.setItem(`choice-merge:${id}`, "hidden");
+                    } catch {
+                      /* Keep the current dismissal. */
+                    }
+                  }}
+                >
+                  안내 닫기
+                </Button>
+              </div>
             )}
             {choices.length === 0 ? (
               <div className="py-12 text-center">

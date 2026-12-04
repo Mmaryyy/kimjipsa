@@ -10,6 +10,7 @@ import {
   fetchProjects,
   writeProject,
 } from "../api/api";
+import type { ProjectCommand } from "./project.schema";
 import type { ProjectDetail } from "../api/type";
 
 const key = ["projects"] as const;
@@ -97,7 +98,9 @@ export function useProject(id: string) {
   return query;
 }
 
-export function useProjectWrite() {
+export function useProjectWrite(
+  beforeRefresh?: (command: ProjectCommand) => void,
+) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: writeProject,
@@ -131,10 +134,12 @@ export function useProjectWrite() {
         });
       }
     },
-    onSuccess: (_, command) =>
-      client.invalidateQueries({
+    onSuccess: (_, command) => {
+      beforeRefresh?.(command);
+      return client.invalidateQueries({
         queryKey: key,
         exact: command.action === "delete_project",
-      }),
+      });
+    },
   });
 }

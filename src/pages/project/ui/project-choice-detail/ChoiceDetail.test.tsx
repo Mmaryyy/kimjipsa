@@ -151,3 +151,35 @@ it("보고 있던 후보가 삭제되면 카드 위치와 투표·확정 대상�
     scrollTo.mockRestore();
   }
 });
+
+it("확정 뒤 명단이 없으면 정한 후보 이름과 안내를 보여 주고 0원·0명·중복 이력을 숨긴다", () => {
+  const gift: ProjectDetail = {
+    ...data,
+    decisions: data.decisions.map((row) => ({
+      ...row,
+      status: "decided",
+      selected_candidate_id: null,
+      decided_at: "2026-12-03T00:00:00Z",
+    })),
+    listItems: data.listItems.map((row, index) => ({
+      ...row,
+      status: index === 0 ? "selected" : "candidate",
+      price: 10000,
+    })),
+  };
+  useProject.mockReturnValue({ data: gift });
+  const client = new QueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <ProjectChoiceDetail id={id} choiceId={choiceId} backHref="/projects" />
+    </QueryClientProvider>,
+  );
+  const result = screen.getByRole("region", { name: "정한 결과" });
+  expect(result).toHaveTextContent("11시");
+  expect(result).toHaveTextContent(
+    "수량 기준 명단이 없어 배정 인원과 총액을 표시할 수 없어요.",
+  );
+  expect(result).not.toHaveTextContent("0원");
+  expect(result).not.toHaveTextContent("0명");
+  expect(screen.queryByText("기존 선택 이력")).not.toBeInTheDocument();
+});
