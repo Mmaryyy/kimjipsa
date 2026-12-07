@@ -161,49 +161,105 @@ function PeopleRows({
   pending: boolean;
 }) {
   const [tagFilter, setTagFilter] = useState("");
+  const [affiliationFilter, setAffiliationFilter] = useState("");
   const { tags } = list;
   const activeTag = tags.find(({ key }) => key === tagFilter)?.key ?? "";
-  const visibleItems = activeTag
-    ? items.filter((item) => item.tags.includes(activeTag))
-    : items;
-  const relationshipKey = list.columns.find(
-    ({ label }) => label === "관계",
+  const relationshipKey = (
+    list.columns.find(({ label }) => label === "소속") ??
+    list.columns.find(({ label }) => label === "관계")
   )?.key;
+  const affiliations = relationshipKey
+    ? [
+        ...new Set(
+          items.map((item) =>
+            String(item.values[relationshipKey] ?? "").trim(),
+          ),
+        ),
+      ]
+        .filter(Boolean)
+        .sort((first, second) => first.localeCompare(second, "ko"))
+    : [];
+  const activeAffiliation = affiliations.includes(affiliationFilter)
+    ? affiliationFilter
+    : "";
+  const visibleItems = items
+    .filter(
+      (item) =>
+        (!activeTag || item.tags.includes(activeTag)) &&
+        (!activeAffiliation ||
+          (relationshipKey &&
+            String(item.values[relationshipKey] ?? "").trim() ===
+              activeAffiliation)),
+    )
+    .sort((first, second) => first.title.localeCompare(second.title, "ko"));
+  const filters = [
+    ...(relationshipKey
+      ? [
+          {
+            label: "소속",
+            groupLabel: "소속으로 보기",
+            value: activeAffiliation,
+            options: affiliations.map((value) => ({
+              key: value,
+              label: value,
+            })),
+            select: setAffiliationFilter,
+          },
+        ]
+      : []),
+    {
+      label: "태그",
+      groupLabel: "태그로 보기",
+      value: activeTag,
+      options: tags,
+      select: setTagFilter,
+    },
+  ];
   const columns = ["minmax(5.5rem,1fr)", ...tags.map(() => "max-content")];
 
   return (
     <>
       <PeopleSummary tags={tags} items={items} />
-      <div
-        role="group"
-        aria-label="태그로 보기"
-        className="mt-3 flex flex-wrap gap-x-2 gap-y-3 py-2"
-      >
-        {[{ key: "", label: "모두" }, ...tags].map(({ key, label }) => (
-          <Button
-            key={key}
-            variant="gray"
-            size="sm"
-            aria-pressed={key === activeTag}
-            className={cn(
-              "h-8 min-w-11 max-w-full rounded-full px-3 font-medium",
-              "bg-[var(--fill-tertiary)] text-muted-foreground",
-              "aria-pressed:bg-foreground aria-pressed:text-background",
-            )}
-            onClick={() => setTagFilter(key)}
-          >
-            <span className="truncate" title={label}>
-              {label}
-            </span>
-          </Button>
-        ))}
-      </div>
+      {filters.map((filter) => (
+        <div
+          key={filter.label}
+          role="group"
+          aria-label={filter.groupLabel}
+          className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-3 py-2"
+        >
+          <span className="text-caption text-muted-foreground">
+            {filter.label}
+          </span>
+          {[{ key: "", label: "모두" }, ...filter.options].map(
+            ({ key, label }) => (
+              <Button
+                key={key}
+                variant="gray"
+                size="sm"
+                aria-pressed={key === filter.value}
+                className={cn(
+                  "h-8 min-w-11 max-w-full rounded-full px-3 font-medium",
+                  "bg-[var(--fill-tertiary)] text-muted-foreground",
+                  "aria-pressed:bg-foreground aria-pressed:text-background",
+                )}
+                onClick={() => filter.select(key)}
+              >
+                <span className="truncate" title={label}>
+                  {label}
+                </span>
+              </Button>
+            ),
+          )}
+        </div>
+      ))}
       {visibleItems.length === 0 ? (
         <EmptyState
           layout="row"
           icon={null}
           message={
-            activeTag ? "이 태그가 붙은 사람이 없어요." : "명단이 비어 있어요."
+            activeTag || activeAffiliation
+              ? "조건에 맞는 사람이 없어요."
+              : "명단이 비어 있어요."
           }
         />
       ) : (
