@@ -2,6 +2,71 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
+it("PL/pgSQL IF 조건의 CASE는 괄호 안에 둔다", () => {
+  // Static guard for this delimiter bug, not a PostgreSQL compiler.
+  const bareCases = (body: string) => {
+    const tokens = [
+      ...body.matchAll(
+        /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|\\.|[^'\\])*'|"(?:""|[^"])*"|[a-z_][a-z_0-9]*|[();]/gi,
+      ),
+    ]
+      .filter(
+        ([token]) =>
+          !token.startsWith("--") &&
+          !token.startsWith("/*") &&
+          !token.startsWith("'") &&
+          !token.startsWith('"'),
+      )
+      .map(([token]) => token.toLowerCase());
+    const found: number[] = [];
+    for (let index = 0; index < tokens.length; index++) {
+      if (
+        !["if", "elsif"].includes(tokens[index]) ||
+        tokens[index - 1] === "end"
+      )
+        continue;
+      let depth = 0;
+      for (let next = index + 1; next < tokens.length; next++) {
+        const token = tokens[next];
+        if (token === "(") depth++;
+        if (token === ")") depth--;
+        if (token === "case" && depth === 0) found.push(next);
+        if ((token === "then" && depth === 0) || token === ";") break;
+      }
+    }
+    return found;
+  };
+  expect(
+    bareCases(
+      "if a is distinct from case when b then c else d end then null; end if;",
+    ),
+  ).toHaveLength(1);
+  expect(
+    bareCases(
+      "if a is distinct from (case when b then c else d end) then null; end if;",
+    ),
+  ).toEqual([]);
+  expect(
+    bareCases(
+      "if true then null; elsif a=case when b then c end then null; end if;",
+    ),
+  ).toHaveLength(1);
+  expect(
+    bareCases(
+      "if exists(select 'case then', \"case\") then null; end if; -- case then",
+    ),
+  ).toEqual([]);
+  for (const path of [
+    "supabase/cleanup/20261207_choice_cleanup.sql",
+    "supabase/migrations/20261207000000_standalone_project_lists.sql",
+  ]) {
+    const sql = readFileSync(path, "utf8");
+    const bodies = [...sql.matchAll(/\$\$([\s\S]*?)\$\$/g)];
+    expect(bodies.length).toBeGreaterThan(0);
+    for (const [, body] of bodies) expect(bareCases(body), path).toEqual([]);
+  }
+});
+
 it("정리 SQL의 date 사본은 UTC 시각이 아닌 한국 날짜로 대조한다", () => {
   const sql = readFileSync(
     "supabase/cleanup/20261207_choice_cleanup.sql",

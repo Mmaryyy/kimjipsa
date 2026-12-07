@@ -1191,7 +1191,7 @@ begin
    where e.source_ref in('wedd:lists/gifts','wedd:lists/travel','wedd:lists/references','wedd:lists/restaurants')
  loop
    select to_jsonb(l) into actual from public.project_lists l where l.id=(b.row->>'id')::uuid;
-   if actual is distinct from case when b.row->>'source_ref'='wedd:lists/gifts' then jsonb_set(b.row,'{name}','"답례품 최종 선택"') else b.row end
+   if actual is distinct from (case when b.row->>'source_ref'='wedd:lists/gifts' then jsonb_set(b.row,'{name}','"답례품 최종 선택"') else b.row end)
    then raise exception 'preserved_list_changed: %',b.row->>'id'; end if;
  end loop;
  for b in select to_jsonb(e) as row from jsonb_populate_recordset(null::public.project_decisions,
@@ -1200,8 +1200,8 @@ begin
      or e.candidate_list_id='9fc6cfd5-6c71-8818-883f-34eea951e54a'
  loop
    select to_jsonb(d) into actual from public.project_decisions d where d.id=(b.row->>'id')::uuid;
-   if actual is distinct from case when b.row->>'source_ref'='wedd:records/seed-decisions-8'
-     then jsonb_set(b.row,'{candidate_list_id}','"f31eb60d-56c3-8a74-8ba3-d8eb72df59b3"') else b.row end
+   if actual is distinct from (case when b.row->>'source_ref'='wedd:records/seed-decisions-8'
+     then jsonb_set(b.row,'{candidate_list_id}','"f31eb60d-56c3-8a74-8ba3-d8eb72df59b3"') else b.row end)
    then raise exception 'preserved_decision_changed: %',b.row->>'id'; end if;
  end loop;
  if (select jsonb_agg(title order by sort_order,id) from public.project_list_items where list_id='a3793403-be76-49bf-b59e-ccea11cc319b') is distinct from '["2027.03.27","04.03"]'::jsonb
