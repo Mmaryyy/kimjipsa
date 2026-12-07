@@ -249,8 +249,8 @@ export default function ProjectChoices({
             {data.project.choice_merge_notice && !noticeHidden && (
               <div className="space-y-2 rounded-control bg-fill-quaternary p-3 text-caption text-muted-foreground">
                 <p>
-                  기존 결정과 후보 목록을 고르기에 모았어요. 이전에 숨겨 둔
-                  항목도 표시돼요.
+                  기존 결정과 후보를 고르기에 모았어요. 이전에 숨겨 둔 항목도
+                  표시돼요.
                 </p>
                 <Button
                   variant="gray"

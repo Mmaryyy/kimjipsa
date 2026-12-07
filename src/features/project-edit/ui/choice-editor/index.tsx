@@ -87,7 +87,8 @@ export function ChoiceEditor({
           ? {
               command: { action: "delete_choice", projectId, id: choice.id },
               name: choice.question,
-              description: "고르기와 후보·사진·의견을 삭제해요.",
+              description:
+                "고르기와 연결된 후보·사진·의견을 모두 삭제해요. 받을 사람의 명단은 남아요.",
               deletedPath: `/projects/${projectId}/choices`,
             }
           : undefined

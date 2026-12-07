@@ -606,6 +606,10 @@ export type Database<
       frequent_cart_items: { Args: Record<string, never>; Returns: CartRow[] };
       undo_cart_restock: { Args: { token: string }; Returns: Json };
       write_project_budget: { Args: { payload: Json }; Returns: string };
+      read_project_list_links: {
+        Args: { project_id_input: string };
+        Returns: { list_id: string; choice_id: string | null }[];
+      };
       write_project_choice: { Args: { payload: Json }; Returns: string };
       write_project_candidate: { Args: { payload: Json }; Returns: string };
       write_project_list: { Args: { payload: Json }; Returns: string };

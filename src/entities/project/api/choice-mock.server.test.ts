@@ -155,6 +155,144 @@ function setup() {
   return { store, projectId, owner, partner, choice, write };
 }
 
+it("독립 후보 목록은 lists 권한으로 생성·사진·투표·선택하고 다시 읽어도 고르기가 되지 않는다", () => {
+  const values = new Map<string, unknown>();
+  const store = projectMock(values, members);
+  const project = store.projects[0];
+  const actor = members[0].user_id;
+  project.modules = ["lists"];
+  const count = store.decisions.length;
+  const listId = writeMockList(
+    store,
+    {
+      action: "save_list",
+      projectId: project.id,
+      item: {
+        kind: "candidates",
+        name: "자료",
+        columns: [],
+        tags: [],
+        quantity_list_id: null,
+        quantity_tag_key: null,
+      },
+    },
+    actor,
+  );
+  const id = writeMockList(
+    store,
+    {
+      action: "save_list_item",
+      projectId: project.id,
+      listId,
+      item: projectListItemInput.parse({
+        title: "자료 하나",
+        status: "selected",
+        price: null,
+        links: [],
+        values: {},
+        tags: [],
+        done_tags: [],
+        memo: "",
+      }),
+    },
+    actor,
+  );
+  writeMockList(
+    store,
+    {
+      action: "set_candidate_vote",
+      projectId: project.id,
+      listId,
+      id,
+      vote: "up",
+    },
+    actor,
+  );
+  const bytes = new Blob(["photo"], { type: "image/jpeg" });
+  saveMockListPhoto(store, project.id, listId, id, [bytes, bytes]);
+  expect(store.decisions).toHaveLength(count);
+  expect(projectMock(values, members).decisions).toHaveLength(count);
+  const read = readMockLists(store, project.id);
+  expect(read.lists.find((row) => row.id === listId)?.choice_id).toBeNull();
+  expect(read.photos.some((photo) => photo.item_id === id)).toBe(true);
+  expect(read.candidateVotes).toContainEqual({
+    candidate_id: id,
+    user_id: actor,
+    vote: "up",
+  });
+  expect(read.lists.every((row) => !row.choice_id)).toBe(true);
+  project.modules = ["decisions"];
+  expect(
+    readMockLists(store, project.id).lists.some((row) => row.id === listId),
+  ).toBe(false);
+  expect(() =>
+    writeMockList(
+      store,
+      { action: "delete_list", projectId: project.id, id: listId },
+      actor,
+    ),
+  ).toThrow();
+  project.modules = ["lists"];
+  writeMockList(
+    store,
+    { action: "delete_list", projectId: project.id, id: listId },
+    actor,
+  );
+  expect(store.listItems.some((row) => row.id === id)).toBe(false);
+  expect(store.photos.some((photo) => photo.item_id === id)).toBe(false);
+});
+
+it("연결 목록은 목록 삭제로 우회할 수 없고 고르기 삭제는 그 목록만 지운다", () => {
+  const { store, projectId, owner, choice, write } = setup();
+  const row = choice("답례품 후보");
+  const linked = store.lists.find((list) => list.id === row.candidate_list_id);
+  const independent = store.lists.find((list) => list.name === "여행 희망지");
+  if (!linked || !independent) throw new Error("fixture missing");
+  const rosterId = linked.quantity_list_id;
+  expect(() =>
+    writeMockList(
+      store,
+      { action: "delete_list", projectId, id: linked.id },
+      owner,
+    ),
+  ).toThrow();
+  store.projects[0].modules = ["lists"];
+  expect(
+    readMockLists(store, projectId).lists.some((list) => list.id === linked.id),
+  ).toBe(false);
+  expect(() =>
+    writeMockList(
+      store,
+      { action: "save_list", projectId, id: linked.id, item: linked },
+      owner,
+    ),
+  ).toThrow();
+  store.projects[0].modules = ["decisions", "lists"];
+  write({ action: "delete_choice", projectId, id: row.id });
+  expect(store.lists.some((list) => list.id === linked.id)).toBe(false);
+  expect(store.lists.some((list) => list.id === independent.id)).toBe(true);
+  expect(store.lists.some((list) => list.id === rosterId)).toBe(true);
+});
+
+it("decisions만 켜도 새 고르기는 전용 목록과 함께 생성된다", () => {
+  const { store, projectId, write } = setup();
+  store.projects[0].modules = ["decisions"];
+  const id = write({
+    action: "save_choice",
+    projectId,
+    item: {
+      question: "새 고르기",
+      due_on: null,
+      area_id: null,
+      task_id: null,
+    },
+  });
+  expect(
+    readMockLists(store, projectId).lists.find((list) => list.choice_id === id)
+      ?.name,
+  ).toBe("새 고르기");
+});
+
 it("이전 결과 글과 확정 후보 ID, 일반 목록의 선택 이력을 구분한다", () => {
   const { store, choice } = setup();
   expect(projectChoiceResult(choice("신혼여행지"), store.listItems)).toEqual({
@@ -337,7 +475,7 @@ it("답례품은 미배정 인원이 있어도 확정하고 명단과 고르기 
   expect(readMockLists(store, projectId).photos.length).toBeGreaterThan(0);
   store.projects[0].modules = ["lists"];
   expect(readMockLists(store, projectId).lists.map(({ kind }) => kind)).toEqual(
-    ["people"],
+    ["people", "candidates"],
   );
   expect(readMockLists(store, projectId).photos).toEqual([]);
 });

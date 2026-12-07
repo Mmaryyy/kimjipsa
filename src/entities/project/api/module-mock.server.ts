@@ -20,6 +20,7 @@ import type { ProjectStore } from "./mock.server";
 import {
   mockDeliveryFeeColumn,
   removeMockListItems,
+  removeMockList,
   writeMockList,
 } from "./list-mock.server";
 
@@ -286,6 +287,7 @@ function createCandidateList(
       },
     },
     actor,
+    true,
   );
 }
 
@@ -420,11 +422,7 @@ export function writeProjectChoiceMock(
   switch (command.action) {
     case "delete_choice":
       if (choice.status === "decided") throw invalid();
-      writeMockList(
-        store,
-        { action: "delete_list", projectId: project_id, id: list.id },
-        actor,
-      );
+      removeMockList(store, list.id);
       store.decisions = store.decisions.filter((row) => row.id !== choice.id);
       break;
     case "save_choice": {

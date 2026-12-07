@@ -29,7 +29,7 @@ import {
 import CandidateList from "./CandidateList";
 import ProjectBackLink from "../project-header";
 
-const kindLabels = { candidates: "후보 목록", people: "명단" };
+const kindLabels = { candidates: "목록", people: "명단" };
 function ListIndex({
   kind,
   data,
@@ -39,7 +39,9 @@ function ListIndex({
 }) {
   const [editing, setEditing] = useState(false);
   const projectId = data.project.id;
-  const lists = data.lists.filter((list) => list.kind === kind);
+  const lists = data.lists.filter(
+    (list) => list.kind === kind && !list.choice_id,
+  );
   return (
     <PageLayout
       width="narrow"
@@ -455,7 +457,8 @@ function ProjectLists({
   if (data) {
     if (!listId) return <ListIndex data={data} kind={kind} />;
     const list = data.lists.find((entry) => entry.id === listId);
-    if (list) return <ListDetail key={listId} data={data} list={list} />;
+    if (list && !list.choice_id)
+      return <ListDetail key={listId} data={data} list={list} />;
   }
   return (
     <PageLayout

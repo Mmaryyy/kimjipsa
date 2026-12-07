@@ -343,6 +343,7 @@ export async function readProject(rawId: string): Promise<ProjectDetail> {
     candidateVotes,
     photos,
     expenses,
+    listLinks,
   ] = await Promise.all([
     allRows((from, to) =>
       client
@@ -437,7 +438,7 @@ export async function readProject(rawId: string): Promise<ProjectDetail> {
             .range(from, to),
         )
       : [],
-    modules.includes("decisions")
+    modules.includes("lists") || modules.includes("decisions")
       ? allRows((from, to) =>
           client
             .from("project_candidate_recipients")
@@ -451,7 +452,7 @@ export async function readProject(rawId: string): Promise<ProjectDetail> {
             .range(from, to),
         )
       : [],
-    modules.includes("decisions")
+    modules.includes("lists") || modules.includes("decisions")
       ? allRows((from, to) =>
           client
             .from("project_candidate_votes")
@@ -465,7 +466,7 @@ export async function readProject(rawId: string): Promise<ProjectDetail> {
             .range(from, to),
         )
       : [],
-    modules.includes("decisions")
+    modules.includes("lists") || modules.includes("decisions")
       ? allRows((from, to) =>
           client
             .from("project_photos")
@@ -494,8 +495,10 @@ export async function readProject(rawId: string): Promise<ProjectDetail> {
             .range(from, to),
         )
       : [],
+    client.rpc("read_project_list_links", { project_id_input: id }),
   ]);
   throwDatabaseError(members.error);
+  throwDatabaseError(listLinks.error);
   return {
     familyId,
     project: parsedProject,
@@ -506,7 +509,14 @@ export async function readProject(rawId: string): Promise<ProjectDetail> {
     decisions: decisionRow.array().parse(decisions),
     reservations: reservationRow.array().parse(reservations),
     itinerary: itineraryRow.array().parse(itinerary),
-    lists: projectListRow.array().parse(lists),
+    lists: projectListRow.array().parse(
+      lists.map((list) => ({
+        ...list,
+        choice_id:
+          listLinks.data?.find((link) => link.list_id === list.id)?.choice_id ??
+          null,
+      })),
+    ),
     listItems: projectListItemRow.array().parse(listItems),
     candidateRecipients: candidateRecipientRow
       .array()

@@ -333,6 +333,33 @@ export function projectMock(
     })),
   };
   seedProjectChoices(store, members);
+  const standaloneId = randomUUID();
+  store.lists.push({
+    id: standaloneId,
+    project_id: id,
+    kind: "candidates",
+    name: "여행 희망지",
+    columns: [],
+    tags: [],
+    quantity_list_id: null,
+    quantity_tag_key: null,
+    sort_order: store.lists.length,
+  });
+  for (const [sort_order, title] of ["프랑스", "이탈리아"].entries()) {
+    store.listItems.push({
+      id: randomUUID(),
+      list_id: standaloneId,
+      title,
+      status: "candidate",
+      price: null,
+      links: [],
+      values: {},
+      tags: [],
+      done_tags: [],
+      memo: "",
+      sort_order,
+    });
+  }
   values.set(key, store);
   return store;
 }

@@ -141,6 +141,15 @@ function ChoiceDetail({
   const [recipientId, setRecipientId] = useState<string>();
   const { candidates, previousSelections, source, people, assignedTo } =
     projectCandidates(list, data);
+  const candidateTitles = new Set(
+    data.listItems
+      .filter((item) => item.list_id === list.id)
+      .map((item) => item.title.trim()),
+  );
+  const reference = choice.options
+    .split(/\r?\n/)
+    .filter((line) => line.trim() && !candidateTitles.has(line.trim()))
+    .join("\n");
   const active =
     candidates.find(({ item }) => item.id === currentId) ?? candidates[0];
   const result = projectChoiceResult(choice, data.listItems, data.lists);
@@ -340,6 +349,16 @@ function ChoiceDetail({
       }}
     >
       <div className="mt-4 space-y-5">
+        {reference && (
+          <details className="rounded-control bg-fill-quaternary p-3">
+            <summary className="cursor-pointer text-caption">
+              가져온 참고 내용
+            </summary>
+            <p className="mt-2 whitespace-pre-wrap break-words text-caption text-muted-foreground">
+              {reference}
+            </p>
+          </details>
+        )}
         {linkedTask && (
           <TextButton
             asChild

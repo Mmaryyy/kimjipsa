@@ -557,7 +557,7 @@ export default function CandidateList({
         <EmptyState message="아직 후보가 없어요." />
       ) : (
         <section
-          aria-label="후보 목록"
+          aria-label="목록"
           data-od-id="prj-candidate-list"
           className={cn(
             "mt-6 grid grid-cols-[44px_minmax(0,1fr)_fit-content(26%)_fit-content(28%)] gap-x-3",

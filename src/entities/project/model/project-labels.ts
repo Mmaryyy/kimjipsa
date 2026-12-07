@@ -12,8 +12,8 @@ export const projectStatusLabels: Record<Project["status"], string> = {
   archived: "보관",
 };
 export const projectModuleLabels: Record<Project["modules"][number], string> = {
-  decisions: "결정",
-  lists: "목록 (후보·명단)",
+  decisions: "고르기",
+  lists: "목록",
   reservations: "예약",
   itinerary: "일정표",
   budget: "예산·지출",

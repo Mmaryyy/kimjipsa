@@ -22,6 +22,7 @@ For household-wide deadline questions within that window, filter this list to th
 For this week, use Sunday through Saturday. Do not infer that deadlines outside the returned window are absent.
 Request an exact projectId for details (tasks, decisions, reservations, expenses, areas and members).
 Decisions are shown as 고르기 in the app. Read final_choice as the selected result. Never invent a candidate, vote, assignment, photo or decision action. Project mutations remain limited to the actions below.
+Detail lists are independent candidate lists (목록), separate from decisions (고르기). Each item.values is an array of {label,value}; labels may repeat, so preserve every entry. Columns include label, type and options without internal UUID keys. Their columns and items are read-only; never propose list mutations. Do not treat standalone lists as decisions or deadlines.
 Each decision includes opinions with the author's display name and opinion text. Use those entries for member opinions.
 Read results arrive in projectSnapshots; reuse them during the current request. Do not request the same read twice.
 List and detail reads have a combined limit of three calls. Ask with kind=reply if a project or task is ambiguous.

@@ -1,0 +1,12 @@
+# False positives: reviewed JSON column/tag UUID identifiers in the cleanup snapshot.
+# Restrict to these ten file/rule/line fingerprints; do not ignore the file or rule.
+supabase/cleanup/20261207_choice_cleanup.sql:generic-api-key:243
+supabase/cleanup/20261207_choice_cleanup.sql:generic-api-key:252
+supabase/cleanup/20261207_choice_cleanup.sql:generic-api-key:258
+supabase/cleanup/20261207_choice_cleanup.sql:generic-api-key:264
+supabase/cleanup/20261207_choice_cleanup.sql:generic-api-key:284
+supabase/cleanup/20261207_choice_cleanup.sql:generic-api-key:292
+supabase/cleanup/20261207_choice_cleanup.sql:generic-api-key:304
+supabase/cleanup/20261207_choice_cleanup.sql:generic-api-key:310
+supabase/cleanup/20261207_choice_cleanup.sql:generic-api-key:316
+supabase/cleanup/20261207_choice_cleanup.sql:generic-api-key:340

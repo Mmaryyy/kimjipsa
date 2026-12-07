@@ -95,6 +95,41 @@ const data: ProjectDetail = {
   expenses: [],
 };
 
+it("가져온 참고 내용은 현재 후보와 같은 줄을 숨기고 원문을 유지한다", () => {
+  const options = " 11시 \r\n13시\n15시\nwedd 참고: 촬영 시간 확인\n";
+  const imported: ProjectDetail = {
+    ...data,
+    decisions: data.decisions.map((row) => ({ ...row, options })),
+  };
+  useProject.mockReturnValue({ data: imported });
+  const client = new QueryClient();
+  const app = (
+    <QueryClientProvider client={client}>
+      <ProjectChoiceDetail id={id} choiceId={choiceId} backHref="/projects" />
+    </QueryClientProvider>
+  );
+  const view = render(app);
+  const reference = screen.getByText("wedd 참고: 촬영 시간 확인");
+  expect(reference).not.toHaveTextContent("11시");
+  expect(reference).not.toHaveTextContent("13시");
+  expect(reference).not.toHaveTextContent("15시");
+  expect(imported.decisions[0]?.options).toBe(options);
+  const candidatesOnly = imported.decisions.map((row) => ({
+    ...row,
+    options: "11시\r\n 13시 \n15시\n",
+  }));
+  useProject.mockReturnValue({
+    data: { ...imported, decisions: candidatesOnly },
+  });
+  view.rerender(
+    <QueryClientProvider client={client}>
+      <ProjectChoiceDetail id={id} choiceId={choiceId} backHref="/projects" />
+    </QueryClientProvider>,
+  );
+  expect(screen.queryByText("가져온 참고 내용")).not.toBeInTheDocument();
+  expect(candidatesOnly[0]?.options).toBe("11시\r\n 13시 \n15시\n");
+});
+
 it("보고 있던 후보가 삭제되면 카드 위치와 투표·확정 대상이 함께 바뀐다", async () => {
   const offset = vi
     .spyOn(HTMLElement.prototype, "offsetLeft", "get")

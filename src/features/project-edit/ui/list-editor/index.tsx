@@ -20,7 +20,7 @@ const columnLabels = {
   select: "선택",
 };
 const kindOptions = [
-  { value: "candidates", label: "후보 목록" },
+  { value: "candidates", label: "목록" },
   { value: "people", label: "명단" },
 ] as const;
 const variant = { variant: "default" } as const;

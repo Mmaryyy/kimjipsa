@@ -286,14 +286,22 @@ export function readMockLists(
     (list) =>
       list.project_id === projectId &&
       project?.modules.includes(
-        list.kind === "candidates" ? "decisions" : "lists",
+        store.decisions.some((choice) => choice.candidate_list_id === list.id)
+          ? "decisions"
+          : "lists",
       ),
   );
+  const visibleLists = lists.map((list) => ({
+    ...list,
+    choice_id:
+      store.decisions.find((choice) => choice.candidate_list_id === list.id)
+        ?.id ?? null,
+  }));
   const listIds = new Set(lists.map((list) => list.id));
   const listItems = store.listItems.filter((item) => listIds.has(item.list_id));
   const itemIds = new Set(listItems.map((item) => item.id));
   return {
-    lists,
+    lists: visibleLists,
     listItems,
     photos: store.photos
       .filter((photo) => itemIds.has(photo.item_id))
@@ -323,6 +331,24 @@ export function removeMockListItems(store: ProjectStore, itemIds: Set<string>) {
   });
 }
 
+export function removeMockList(store: ProjectStore, listId: string) {
+  store.lists = store.lists.filter((row) => row.id !== listId);
+  for (const row of store.lists) {
+    if (row.quantity_list_id === listId) {
+      row.quantity_list_id = null;
+      row.quantity_tag_key = null;
+    }
+  }
+  removeMockListItems(
+    store,
+    new Set(
+      store.listItems
+        .filter((row) => row.list_id === listId)
+        .map((row) => row.id),
+    ),
+  );
+}
+
 function clearCandidateSelections(store: ProjectStore, listId: string) {
   for (const item of store.listItems) {
     if (item.list_id === listId && item.status === "selected")
@@ -347,6 +373,7 @@ export function writeMockList(
   store: ProjectStore,
   command: ProjectListCommand,
   actor: string,
+  creatingChoice = false,
 ): string {
   const { projectId, id } = command;
   const project = store.projects.find((row) => row.id === projectId);
@@ -355,11 +382,19 @@ export function writeMockList(
     (row) => row.project_id === projectId && row.id === listId,
   );
   if (listId && !list) throw projectListNotFound();
-  const kind = command.action === "save_list" ? command.item.kind : list?.kind;
-  const moduleKey = kind === "candidates" ? "decisions" : "lists";
-  if (!project?.modules.includes(moduleKey)) throw projectListNotFound();
   const choice =
     list && store.decisions.find((row) => row.candidate_list_id === list.id);
+  if (
+    creatingChoice &&
+    (command.action !== "save_list" ||
+      command.id ||
+      command.item.kind !== "candidates")
+  )
+    throw invalid();
+  if (
+    !project?.modules.includes(choice || creatingChoice ? "decisions" : "lists")
+  )
+    throw projectListNotFound();
   if (
     choice?.status === "decided" &&
     (command.action === "save_list" ||
@@ -448,23 +483,8 @@ export function writeMockList(
     }
     case "delete_list": {
       if (!list) throw projectListNotFound();
-      if (choice)
-        store.decisions = store.decisions.filter((row) => row !== choice);
-      store.lists = store.lists.filter((row) => row.id !== list.id);
-      for (const row of store.lists) {
-        if (row.quantity_list_id === list.id) {
-          row.quantity_list_id = null;
-          row.quantity_tag_key = null;
-        }
-      }
-      removeMockListItems(
-        store,
-        new Set(
-          store.listItems
-            .filter((row) => row.list_id === list.id)
-            .map((row) => row.id),
-        ),
-      );
+      if (choice) throw invalid();
+      removeMockList(store, list.id);
       return list.id;
     }
     case "disconnect_list_quantity":
@@ -495,6 +515,7 @@ export function writeMockList(
         throw invalid();
       if (command.preserveStatus && isPeople) throw projectListNotFound();
       if (
+        choice &&
         item.status === "selected" &&
         !list.quantity_list_id &&
         !command.preserveStatus
@@ -570,7 +591,7 @@ export function writeMockList(
     }
     case "set_candidate_status":
       if (!current || list.kind !== "candidates") throw projectListNotFound();
-      if (command.status === "selected" && !list.quantity_list_id)
+      if (choice && command.status === "selected" && !list.quantity_list_id)
         throw invalid();
       if (command.status !== "selected" && current.status === "selected")
         store.candidateRecipients = store.candidateRecipients.filter(

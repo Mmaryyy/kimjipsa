@@ -3,6 +3,19 @@ import { describe, expect, it } from "vitest";
 import { householdInstructions } from "./instructions.mts";
 const instructions = householdInstructions.replace(/\s+/g, " ");
 describe("BOT-07/08 INV-11 CART-11 worker contract", () => {
+  it("독립 목록은 고르기·마감과 구분하고 읽기만 허용한다", () => {
+    expect(instructions).toContain(
+      "Detail lists are independent candidate lists (목록), separate from decisions (고르기)",
+    );
+    expect(instructions).toContain("never propose list mutations");
+    expect(instructions).toContain(
+      "Each item.values is an array of {label,value}",
+    );
+    expect(instructions).toContain("without internal UUID keys");
+    expect(instructions).toContain(
+      "Do not treat standalone lists as decisions or deadlines",
+    );
+  });
   it("BOT-09 SCN-BOT-8 범위 밖 질문은 되묻지 않고 가능 기능을 안내해요", () => {
     expect(instructions).toContain(
       "For questions unrelated to household management (stocks, news, general knowledge, etc.) " +

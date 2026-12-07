@@ -59,6 +59,11 @@ function OverviewModules({
     if (!project.modules.includes(projectModule)) continue;
     if (projectModule === "lists") {
       rows.push({
+        path: "lists",
+        label: "목록",
+        detail: `${lists.filter((list) => list.kind === "candidates" && !list.choice_id).length}개`,
+      });
+      rows.push({
         path: "lists?kind=people",
         label: "명단",
         detail: people.length
@@ -73,6 +78,8 @@ function OverviewModules({
       });
     }
   }
+
+  if (rows.length === 0) return null;
 
   return (
     <section aria-labelledby="prj-modules-title" data-od-id="prj-modules">

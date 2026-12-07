@@ -106,6 +106,7 @@ export const projectListEntry = z.object({
 export type ProjectListEntry = z.infer<typeof projectListEntry>;
 export type ProjectList = { familyId: string; entries: ProjectListEntry[] };
 export const projectListRow = projectListInput.safeExtend({
+  choice_id: projectId.nullable().optional(),
   ...childIdentity,
   sort_order: areaSortOrder,
 });
