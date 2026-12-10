@@ -7,6 +7,7 @@ interface Props {
   titleAriaLabel?: string;
   wrapTitle?: boolean;
   titleId?: string;
+  titleTabIndex?: number;
   headingLevel?: 1 | 2 | 3;
   actions?: ReactNode;
   navigation?: ReactNode;
@@ -28,6 +29,7 @@ const PageHeader = ({
   titleAriaLabel,
   wrapTitle,
   titleId,
+  titleTabIndex,
   headingLevel = 1,
 }: Props) => {
   const contextual = subtitleVariant !== "default" && Boolean(subtitle);
@@ -67,6 +69,7 @@ const PageHeader = ({
               wrapTitle ? "wrap-anywhere" : navigation && "truncate",
             )}
             id={titleId}
+            tabIndex={titleTabIndex}
             aria-label={titleAriaLabel}
             variant="title-lg"
             data-od-id={titleOdId ?? (odId && `${odId}-title`)}

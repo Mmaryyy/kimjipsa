@@ -1,9 +1,15 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { FormProvider, useForm } from "react-hook-form";
+import {
+  FormProvider,
+  useForm,
+  useWatch,
+  type SubmitHandler,
+} from "react-hook-form";
 import {
   useCartActions,
+  type CartCommand,
   type CartItem,
   type CartWriteResult,
   type RestockEntry,
@@ -16,12 +22,18 @@ import RestockItem, { type RestockFormValues } from "./Item";
 export type RestockResults = (NonNullable<
   CartWriteResult["results"]
 >[number] & { existing: boolean; locationName: string })[];
+export type RestockDone = (
+  results: RestockResults,
+  undoToken: string | undefined,
+  total: number,
+) => void;
 interface Props {
   items: CartItem[];
   inventory: InventoryItem[];
   meta: InventoryMeta;
   disabled: boolean;
-  onDone: (results: RestockResults, undoToken?: string) => void;
+  closePending?: boolean;
+  onDone: RestockDone;
   onClose?: () => void;
   onPendingChange?: (pending: boolean) => void;
 }
@@ -30,6 +42,7 @@ const RestockForm = ({
   inventory,
   meta,
   disabled,
+  closePending = false,
   onDone,
   onClose,
   onPendingChange,
@@ -47,20 +60,11 @@ const RestockForm = ({
         ),
     })),
   );
-  const leaders = snapshot.map(({ item, existing }, index) =>
-    existing
-      ? index
-      : snapshot.findIndex(
-          (candidate) =>
-            !candidate.existing &&
-            normalizeItemName(candidate.item.name) ===
-              normalizeItemName(item.name),
-        ),
-  );
   const form = useForm<RestockFormValues>({
     defaultValues: {
-      entries: snapshot.map(({ item, existing }): RestockEntry => ({
+      entries: snapshot.map(({ item, existing }) => ({
         id: item.id,
+        stock: true,
         quantity: item.quantity,
         unit_id: existing?.unit_id ?? item.unit_id ?? meta.units[0]?.id ?? "",
         category_id: existing?.category_id ?? item.category_id ?? "",
@@ -69,14 +73,27 @@ const RestockForm = ({
       })),
     },
   });
+  const rows = useWatch({ control: form.control, name: "entries" });
+  const hasStock = rows.some((entry) => entry.stock);
+  const leaders = snapshot.map(({ item, existing }, index) =>
+    existing || !rows[index]?.stock
+      ? index
+      : snapshot.findIndex(
+          (candidate, candidateIndex) =>
+            rows[candidateIndex]?.stock &&
+            !candidate.existing &&
+            normalizeItemName(candidate.item.name) ===
+              normalizeItemName(item.name),
+        ),
+  );
   const action = useCartActions();
   const router = useRouter();
-  useEffect(() => {
-    onPendingChange?.(action.isPending);
-  }, [action.isPending, onPendingChange]);
+  const writing = useRef(false);
+  const confirming = useRef(false);
   const [error, setError] = useState("");
   const confirm = useConfirm();
-  const confirmDisabled = useConfirmDisabled(disabled || action.isPending);
+  const confirmDisabled = useConfirmDisabled(disabled);
+  const footerButtonSize = onClose ? "compact" : "md";
   const confirmClose = () =>
     confirm({
       disabled: confirmDisabled,
@@ -84,27 +101,91 @@ const RestockForm = ({
       description: "재고는 바뀌지 않고, 담은 항목은 장바구니에 그대로 남아요.",
       destructive: false,
       confirmLabel: "닫기",
-      onConfirm: () => (onClose ? onClose() : router.push(cartRoutes.cart)),
+      onConfirm: () => router.push(cartRoutes.cart),
     });
-  const submit = form.handleSubmit(async (values) => {
-    const entries = values.entries.map((entry, index) => {
-      const leader = values.entries[leaders[index]!]!;
-      return {
-        ...entry,
-        unit_id: leader.unit_id,
-        category_id: leader.category_id,
-        location_id:
-          leaders[index] === index ? entry.location_id : leader.location_id,
-        // The RPC replaces expiry, so a blank existing item must send its saved date.
-        expires_on:
-          (leaders[index] === index ? entry.expires_on : leader.expires_on) ||
-          snapshot[index]?.existing?.expires_on ||
-          null,
-      };
-    });
-    if (disabled || action.isPending) return;
+  async function write(
+    command: Extract<CartCommand, { action: "checkout" | "restock" }>,
+  ) {
+    if (writing.current || confirmDisabled())
+      throw new Error(
+        "지금은 실행할 수 없어요. 연결이나 진행 중인 작업을 확인해 주세요.",
+      );
+    writing.current = true;
+    onPendingChange?.(true);
+    setError("");
+    try {
+      return await action.mutateAsync(command);
+    } finally {
+      writing.current = false;
+      onPendingChange?.(confirming.current);
+    }
+  }
+  const completeOnly = async () => {
+    if (disabled || writing.current || confirming.current) return;
+    const command: Extract<CartCommand, { action: "checkout" }> = {
+      action: "checkout",
+      entries: snapshot.map(({ item }) => ({
+        id: item.id,
+        stock: false as const,
+      })),
+    };
+    try {
+      let result: CartWriteResult | undefined;
+      if (hasStock) {
+        confirming.current = true;
+        onPendingChange?.(true);
+        const accepted = await confirm({
+          disabled: confirmDisabled,
+          title: "재고에 넣지 않고 구매 완료할까요?",
+          description: "모든 항목을 구매 이력에 남겨요. 재고는 그대로예요.",
+          confirmLabel: "구매 완료만",
+          destructive: false,
+          onConfirm: async () => {
+            result = await write(command);
+          },
+        });
+        if (!accepted) return;
+      } else {
+        result = await write(command);
+      }
+      if (result) onDone([], result.undoToken, snapshot.length);
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : "구매를 완료하지 못했어요.",
+      );
+    } finally {
+      confirming.current = false;
+      onPendingChange?.(false);
+    }
+  };
+  const submit: SubmitHandler<RestockFormValues> = async (values) => {
+    if (disabled || writing.current || confirming.current || !hasStock) return;
+    const entries = values.entries.map(
+      (
+        { stock, ...entry },
+        index,
+      ): RestockEntry | { id: string; stock: false } => {
+        if (!stock) return { id: entry.id, stock: false };
+        const leader = values.entries[leaders[index]!]!;
+        return {
+          ...entry,
+          unit_id: leader.unit_id,
+          category_id: leader.category_id,
+          location_id:
+            leaders[index] === index ? entry.location_id : leader.location_id,
+          // The RPC replaces expiry, so a blank existing item must send its saved date.
+          expires_on:
+            (leaders[index] === index ? entry.expires_on : leader.expires_on) ||
+            snapshot[index]?.existing?.expires_on ||
+            null,
+        };
+      },
+    );
+    const stocked = entries.flatMap((entry, index) =>
+      "stock" in entry ? [] : [{ entry, index }],
+    );
     let invalid = false;
-    entries.forEach((entry, index) => {
+    stocked.forEach(({ entry, index }) => {
       for (const [field, label] of [
         ["unit_id", "단위"],
         ["category_id", "카테고리"],
@@ -124,27 +205,42 @@ const RestockForm = ({
       }
     });
     if (invalid) return;
-    setError("");
     try {
-      const result = await action.mutateAsync({ action: "restock", entries });
+      const result = await write(
+        onClose
+          ? { action: "checkout", entries }
+          : { action: "restock", entries: stocked.map(({ entry }) => entry) },
+      );
       onDone(
-        (result.results ?? []).map((result, index) => ({
-          ...result,
-          existing: !!snapshot[index]?.existing || leaders[index] !== index,
-          locationName:
-            meta.locations.find(
-              (location) => location.id === entries[index]?.location_id,
-            )?.name ?? "보관 장소 없음",
-        })),
+        stocked.flatMap(({ entry, index }, resultIndex) => {
+          const row = result.results?.[resultIndex];
+          return row
+            ? [
+                {
+                  ...row,
+                  existing:
+                    !!snapshot[index]?.existing || leaders[index] !== index,
+                  locationName:
+                    meta.locations.find(
+                      (location) => location.id === entry.location_id,
+                    )?.name ?? "보관 장소 없음",
+                },
+              ]
+            : [];
+        }),
         result.undoToken,
+        snapshot.length,
       );
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "반영하지 못했어요.");
     }
-  });
+  };
   return (
     <FormProvider {...form}>
-      <form data-od-id="restock-form" onSubmit={submit}>
+      <form
+        data-od-id="restock-form"
+        onSubmit={(event) => void form.handleSubmit(submit)(event)}
+      >
         {snapshot.map(({ item, existing }, index) => (
           <RestockItem
             key={item.id}
@@ -155,6 +251,7 @@ const RestockForm = ({
             meta={meta}
             form={form}
             disabled={disabled || action.isPending}
+            checkout={!!onClose}
           />
         ))}
         {error && (
@@ -162,19 +259,42 @@ const RestockForm = ({
             {error}
           </p>
         )}
-        <div className="mt-6 grid grid-cols-2 gap-2">
+        <div
+          className={
+            onClose
+              ? "mt-6 grid grid-cols-3 gap-2"
+              : "mt-6 grid grid-cols-2 gap-2"
+          }
+        >
           <Button
+            type="button"
             variant="gray"
+            size={footerButtonSize}
             data-od-id="restock-skip"
-            disabled={action.isPending}
-            onClick={() => void confirmClose()}
+            disabled={action.isPending || closePending}
+            onClick={() => {
+              if (onClose) onClose();
+              else if (!writing.current) void confirmClose();
+            }}
           >
-            반영 없이 닫기
+            {onClose ? "나중에 할게요" : "반영 없이 닫기"}
           </Button>
+          {onClose && (
+            <Button
+              type="button"
+              variant="gray"
+              size={footerButtonSize}
+              disabled={disabled || action.isPending}
+              onClick={() => void completeOnly()}
+            >
+              구매 완료만
+            </Button>
+          )}
           <Button
             type="submit"
+            size={footerButtonSize}
             data-od-id="restock-apply"
-            disabled={disabled || action.isPending}
+            disabled={disabled || action.isPending || !hasStock}
           >
             {action.isPending ? "반영하고 있어요" : "재고에 반영"}
           </Button>

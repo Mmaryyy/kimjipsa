@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
-import { useRef } from "react";
-import { groupCartItems, useCart } from "@/entities/cart-item";
+import { useId, useRef } from "react";
+import { groupCartItems, useCart, type CartItem } from "@/entities/cart-item";
 import { useInventoryMeta } from "@/entities/inventory-item";
 import { RestockSheet } from "@/features/cart-checkout";
 import { markHistoryBack, cn } from "@/shared/lib";
@@ -32,10 +32,27 @@ import CartSkeleton from "./CartSkeleton";
 
 const CartPage = () => {
   const inputRef = useRef<HTMLInputElement>(null);
+  const titleId = useId();
+  const checkoutOpener = useRef<HTMLElement | null>(null);
   const cart = useCart();
   const meta = useInventoryMeta();
   const actions = useCartPageActions(cart, Boolean(meta.data));
   const quickAdd = useCartQuickAdd(meta, actions.pending, actions.onMessage);
+  const processItems = (items: CartItem[]) => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement)
+      checkoutOpener.current =
+        active.closest<HTMLElement>("[data-cart-row]") ??
+        (active.closest('[data-od-id="cart-actions"]') ? active : null);
+    return actions.onProcessItems(items);
+  };
+  const restoreCheckoutFocus = () => {
+    const opener = checkoutOpener.current;
+    if (opener?.isConnected && !opener.closest("[inert], [disabled]"))
+      opener.focus({ preventScroll: true });
+    if (!opener || document.activeElement !== opener)
+      document.getElementById(titleId)?.focus({ preventScroll: true });
+  };
   let content;
   if ((cart.isError && !cart.data) || (meta.isError && !meta.data))
     content = (
@@ -81,7 +98,7 @@ const CartPage = () => {
                 pendingIds={actions.pendingIds}
                 openedRow={actions.openedRow}
                 onOpenedRowChange={actions.onOpenedRowChange}
-                onProcessItems={actions.onProcessItems}
+                onProcessItems={processItems}
                 onWrite={actions.onWrite}
                 onEdit={actions.onEdit}
               />
@@ -93,7 +110,7 @@ const CartPage = () => {
         <CartCheckedActions
           count={actions.checked.length}
           busy={actions.busy}
-          onPurchase={() => void actions.onProcessItems(actions.checked)}
+          onPurchase={() => void processItems(actions.checked)}
           onDelete={actions.onClear}
         />
       </>
@@ -119,6 +136,8 @@ const CartPage = () => {
         header={
           <PageHeader
             title="장바구니"
+            titleId={titleId}
+            titleTabIndex={-1}
             odId="cart"
             actions={
               <>
@@ -179,8 +198,10 @@ const CartPage = () => {
         {actions.checkout && (
           <RestockSheet
             items={actions.checkout}
-            disabled={cart.offline || actions.batchPending}
-            onClose={() => void actions.onCloseCheckout()}
+            disabled={cart.offline}
+            onBeforeClose={actions.onBeforeCloseCheckout}
+            onClose={actions.onCloseCheckout}
+            restoreFocus={restoreCheckoutFocus}
             onDone={actions.onCheckoutDone}
           />
         )}

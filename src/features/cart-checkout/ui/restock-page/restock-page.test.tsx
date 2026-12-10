@@ -2,10 +2,12 @@ import { ConfirmTestProvider as ConfirmProvider } from "@/shared/ui/confirm-test
 import type { ReactElement } from "react";
 import { readFileSync } from "node:fs";
 import {
+  act,
   fireEvent,
   render as renderWithoutConfirm,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as CartItemModule from "@/entities/cart-item";
@@ -126,4 +128,132 @@ it("CART-08 SCN-CART-4 P15.1b 선택한 유통기한을 비우면 null로 반영
   fireEvent.click(screen.getByRole("button", { name: "재고에 반영" }));
   await waitFor(() => expect(state.submit).toHaveBeenCalledOnce());
   expect(state.submit.mock.calls[0]![0].entries[0].expires_on).toBeNull();
+});
+
+describe("CART-07–09 SCN-CART-4 구매 시트", () => {
+  const showCheckout = () => {
+    const onDone = vi.fn();
+    render(
+      <RestockForm
+        items={items}
+        inventory={[]}
+        meta={meta}
+        disabled={false}
+        onClose={vi.fn()}
+        onDone={onDone}
+      />,
+    );
+    return onDone;
+  };
+
+  it("대표 행을 끄면 다음 켜진 행의 값만 검증하고 반영해요", async () => {
+    const onDone = showCheckout();
+    const first = screen.getByRole("switch", { name: "새 두부 재고에 넣기" });
+    expect(first).toBeChecked();
+    expect(
+      screen.getByRole("switch", { name: "새두부 재고에 넣기" }),
+    ).toBeChecked();
+    const unit = meta.units[2]!.id;
+    const location = meta.locations.find((entry) => entry.enabled)!;
+    fireEvent.change(screen.getByRole("combobox", { name: "새 두부 단위" }), {
+      target: { value: unit },
+    });
+    fireEvent.click(first);
+    expect(
+      screen.queryByRole("combobox", { name: "새 두부 단위" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("위 새 품목에 더함")).not.toBeInTheDocument();
+    fireEvent.click(first);
+    expect(screen.getByRole("combobox", { name: "새 두부 단위" })).toHaveValue(
+      unit,
+    );
+    fireEvent.click(first);
+    fireEvent.change(screen.getByLabelText("보관 장소"), {
+      target: { value: location.id },
+    });
+    const stocked = {
+      name: "새두부",
+      quantity: 2,
+      unit_id: items[1]!.unit_id,
+      status: "enough",
+    };
+    const undoToken = crypto.randomUUID();
+    state.submit.mockResolvedValue({ results: [stocked], undoToken });
+    fireEvent.click(screen.getByRole("button", { name: "재고에 반영" }));
+    await waitFor(() =>
+      expect(state.submit).toHaveBeenCalledExactlyOnceWith({
+        action: "checkout",
+        entries: [
+          { id: items[0]!.id, stock: false },
+          expect.objectContaining({
+            id: items[1]!.id,
+            unit_id: items[1]!.unit_id,
+            location_id: location.id,
+          }),
+        ],
+      }),
+    );
+    await waitFor(() =>
+      expect(onDone).toHaveBeenCalledWith(
+        [{ ...stocked, existing: false, locationName: location.name }],
+        undoToken,
+        2,
+      ),
+    );
+  });
+
+  it.each([true, false])(
+    "켜진 행이 있을 때만 구매 완료를 한 번 확인해요 (%s)",
+    async (hasStock) => {
+      const onDone = showCheckout();
+      if (!hasStock) {
+        screen
+          .getAllByRole("switch")
+          .forEach((control) => fireEvent.click(control));
+        expect(
+          screen.getByRole("button", { name: "재고에 반영" }),
+        ).toBeDisabled();
+        expect(screen.queryByLabelText("보관 장소")).not.toBeInTheDocument();
+      }
+      const complete = screen.getByRole("button", { name: "구매 완료만" });
+      const undoToken = crypto.randomUUID();
+      const response = Promise.withResolvers<{
+        results: [];
+        undoToken: string;
+      }>();
+      state.submit.mockReturnValue(response.promise);
+      fireEvent.click(complete);
+      if (hasStock) {
+        const alert = screen.getByRole("alertdialog", {
+          name: "재고에 넣지 않고 구매 완료할까요?",
+        });
+        expect(state.submit).not.toHaveBeenCalled();
+        await act(async () => {
+          fireEvent.click(
+            within(alert).getByRole("button", { name: "취소하기" }),
+          );
+        });
+        expect(state.submit).not.toHaveBeenCalled();
+        fireEvent.click(complete);
+        fireEvent.click(
+          within(await screen.findByRole("alertdialog")).getByRole("button", {
+            name: "구매 완료만",
+          }),
+        );
+      } else {
+        expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+        fireEvent.click(complete);
+      }
+      expect(state.submit).toHaveBeenCalledOnce();
+      expect(onDone).not.toHaveBeenCalled();
+      await act(async () => response.resolve({ results: [], undoToken }));
+      await waitFor(() =>
+        expect(onDone).toHaveBeenCalledExactlyOnceWith([], undoToken, 2),
+      );
+      expect(state.submit).toHaveBeenCalledExactlyOnceWith({
+        action: "checkout",
+        entries: items.map(({ id }) => ({ id, stock: false })),
+      });
+    },
+  );
 });

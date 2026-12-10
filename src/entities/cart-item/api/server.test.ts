@@ -291,6 +291,72 @@ describe("CART-05 SCN-CART-6 구매 기록 응답", () => {
     });
   });
 });
+
+describe("CART-07–09 구매 완료와 재고 선택", () => {
+  it("SCN-CART-4 혼합 구매에서 켠 줄만 반영하고 기존 재고 링크까지 되돌려요", async () => {
+    const stock = inventory[0]!;
+    const linked = await checked({ inventory_item_id: stock.id });
+    const stocked = await checked({ name: "신규 도마" });
+    const before = structuredClone({ items, inventory });
+    const result = await writeCart({
+      action: "checkout",
+      entries: [{ id: linked.id, stock: false }, entry(stocked.id)],
+    });
+    expect(result.results?.map(({ name }) => name)).toEqual(["신규 도마"]);
+    expect(items[0]).toEqual({
+      ...before.items[0],
+      purchased_at: expect.any(String),
+    });
+    expect(inventory.find((item) => item.id === stock.id)).toEqual(stock);
+    expect((await listCart()).items).toEqual([]);
+    await writeCart({ action: "undo-restock", token: result.undoToken });
+    expect({ items, inventory }).toEqual(before);
+  });
+
+  it("SCN-CART-6 전부 끈 구매도 자주 사는 품목에 포함하고 재고는 유지해요", async () => {
+    const first = await checked({ name: "구매 기록 검증" });
+    const second = await checked({ name: "구매기록검증", memo: "다음 구매" });
+    const stockBefore = structuredClone(inventory);
+    await writeCart({
+      action: "checkout",
+      entries: [{ id: first.id, stock: false }],
+    });
+    const before = structuredClone(items);
+    const result = await writeCart({
+      action: "checkout",
+      entries: [{ id: second.id, stock: false }],
+    });
+    expect(result.results).toEqual([]);
+    expect(result.undoToken).toBeTruthy();
+    expect(inventory).toEqual(stockBefore);
+    expect((await listCart()).frequent).toContainEqual(
+      expect.objectContaining({
+        name: expect.stringMatching(/구매 ?기록 ?검증/),
+      }),
+    );
+    await writeCart({ action: "undo-restock", token: result.undoToken });
+    expect(items).toEqual(before);
+  });
+
+  it("SCN-CART-4 뒤 항목이 체크 해제됐으면 앞 재고와 구매도 함께 취소해요", async () => {
+    const stocked = await checked({ name: "첫 재고" });
+    const off = await checked();
+    const stale = await add({ name: "담지 않은 품목" });
+    const before = structuredClone({ items, inventory });
+    await expect(
+      writeCart({
+        action: "checkout",
+        entries: [
+          entry(stocked.id),
+          { id: off.id, stock: false },
+          { id: stale.id, stock: false },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "cart_changed" });
+    expect({ items, inventory }).toEqual(before);
+    expect(state.values.has("cart-restock-undo")).toBe(false);
+  });
+});
 describe("DEC-010 CART-12 이름 정규화 계약", () => {
   it("SQL의 공백 문자 집합과 JS의 판정이 모든 기본 다국어 문자에서 같아요", () => {
     // Checks the SQL expression's contract without claiming to execute PostgreSQL or its locale rules.

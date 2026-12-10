@@ -112,6 +112,7 @@ const registry: Registry = {
     <Switch
       {...field}
       data-od-id={props["data-od-id"]}
+      aria-label={props["aria-label"]}
       checked={value === true}
       onCheckedChange={onChange}
     />

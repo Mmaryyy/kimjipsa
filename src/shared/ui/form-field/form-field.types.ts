@@ -35,7 +35,7 @@ export type FieldTypeProps<V> = {
     noneLabel?: null extends V ? string : never;
     inputProps?: NativeProps<typeof Select>;
   };
-  switch: { "data-od-id"?: string };
+  switch: { "data-od-id"?: string; "aria-label"?: string };
   segmented: {
     options: readonly FieldOption<NonNullable<V>>[];
     odId?: string;

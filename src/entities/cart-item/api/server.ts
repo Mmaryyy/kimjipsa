@@ -323,12 +323,17 @@ export async function writeCart(raw: unknown): Promise<CartWriteResult> {
     const nextInventory = structuredClone(inventory);
     const nextItems = structuredClone(items);
     const results: NonNullable<CartWriteResult["results"]> = [];
+    const purchasedAt = new Date().toISOString();
     for (const entry of command.entries) {
       const cart = nextItems.find(
         (item) => item.id === entry.id && !item.purchased_at && item.is_checked,
       );
       if (!cart)
         throw new ApiError("cart_changed", errors.cart_changed[1], 409);
+      if ("stock" in entry) {
+        cart.purchased_at = purchasedAt;
+        continue;
+      }
       let stock = nextInventory
         .sort((a, b) => a.id.localeCompare(b.id))
         .find((item) =>
@@ -372,7 +377,7 @@ export async function writeCart(raw: unknown): Promise<CartWriteResult> {
         };
         nextInventory.push(stock);
       }
-      cart.purchased_at = new Date().toISOString();
+      cart.purchased_at = purchasedAt;
       cart.inventory_item_id = stock.id;
       results.push({
         name: stock.name,

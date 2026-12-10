@@ -1,4 +1,10 @@
-import { useCallback, useMemo, useState, type ComponentProps } from "react";
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import { useConfirm, useConfirmDisabled } from "@/shared/ui";
 import type { RestockSheet } from "@/features/cart-checkout";
 import {
@@ -16,13 +22,15 @@ export function useCartPageActions(
   const [message, setMessage] = useState("");
   const [openedRow, setOpenedRow] = useState<string | null>(null);
   const [checkout, setCheckout] = useState<CartItem[] | null>(null);
+  const openingCheckout = useRef(false);
   const [batchPending, setBatchPending] = useState(false);
   const [editor, setEditor] = useState<CartItem | null>(null);
   const confirm = useConfirm();
-  const [checkoutChecks, setCheckoutChecks] = useState<string[]>([]);
+  const checkoutChecks = useRef<string[]>([]);
   const [restockUndo, setRestockUndo] = useState<{
     token: string;
     message: string;
+    undoMessage: string;
   } | null>(null);
   const [removed, setRemoved] = useState<CartItem | null>(null);
   const [dismissedSync, setDismissedSync] = useState(0);
@@ -36,9 +44,12 @@ export function useCartPageActions(
   const pending = cart.offline || !cart.data || !metaReady || batchPending;
   const busy = pending || action.isPending || action.pendingIds.length > 0;
   const confirmDisabled = useConfirmDisabled(busy);
+  const restoreChecksDisabled = useConfirmDisabled(cart.offline);
   const onProcessItems = useCallback(
     async (targets: CartItem[]) => {
-      if (busy || !targets.length) return;
+      if (busy || checkout || openingCheckout.current || !targets.length)
+        return;
+      openingCheckout.current = true;
       setOpenedRow(null);
       setBatchPending(true);
       try {
@@ -50,19 +61,20 @@ export function useCartPageActions(
               checked: true,
             });
         }
-        setCheckoutChecks(
-          targets.filter((item) => !item.is_checked).map((item) => item.id),
-        );
+        checkoutChecks.current = targets
+          .filter((item) => !item.is_checked)
+          .map((item) => item.id);
         setCheckout(targets.map((item) => ({ ...item, is_checked: true })));
       } catch (error) {
         const reason =
           error instanceof Error ? error.message : "다시 시도해 주세요.";
         setMessage(`일부 항목만 처리됐을 수 있어요. ${reason}`);
       } finally {
+        openingCheckout.current = false;
         setBatchPending(false);
       }
     },
-    [busy, action, setMessage],
+    [busy, checkout, action, setMessage],
   );
   const onWrite = useCallback(
     async (command: CartCommand) => {
@@ -85,25 +97,23 @@ export function useCartPageActions(
     },
     [pending, items, action, setMessage],
   );
-  const onCloseCheckout = useCallback(async () => {
-    if (busy) return;
+  const onBeforeCloseCheckout = useCallback(async () => {
+    if (!checkoutChecks.current.length) return;
+    if (restoreChecksDisabled())
+      throw new Error("연결이 돌아온 뒤 담음 상태를 되돌릴 수 있어요.");
     setBatchPending(true);
     try {
-      for (const id of checkoutChecks) {
+      for (const id of checkoutChecks.current) {
         await action.mutateAsync({ action: "check", id, checked: false });
-        setCheckoutChecks((ids) => ids.filter((entry) => entry !== id));
+        checkoutChecks.current = checkoutChecks.current.filter(
+          (entry) => entry !== id,
+        );
       }
-      setCheckout(null);
-    } catch (reason) {
-      setMessage(
-        reason instanceof Error
-          ? reason.message
-          : "담음 상태를 되돌리지 못했어요.",
-      );
     } finally {
       setBatchPending(false);
     }
-  }, [busy, checkoutChecks, action, setMessage]);
+  }, [restoreChecksDisabled, action]);
+  const onCloseCheckout = useCallback(() => setCheckout(null), []);
   const undoDeletion = useCallback(async () => {
     if (!removed || pending) return;
     const item = removed;
@@ -133,7 +143,7 @@ export function useCartPageActions(
     setRestockUndo(null);
     try {
       await action.mutateAsync({ action: "undo-restock", token });
-      setMessage("재고 반영을 되돌렸어요");
+      setMessage(restockUndo.undoMessage);
     } catch (reason) {
       setMessage(
         reason instanceof Error ? reason.message : "되돌리지 못했어요.",
@@ -156,11 +166,23 @@ export function useCartPageActions(
 
   const onCheckoutDone = useCallback<
     ComponentProps<typeof RestockSheet>["onDone"]
-  >((results, undoToken) => {
-    const message = `${results.length}개 품목을 재고에 반영했어요`;
+  >((results, undoToken, total) => {
+    const stocked = results.length;
+    const message =
+      stocked === total
+        ? `${total}개 품목을 재고에 반영했어요`
+        : `${total}개 품목을 구매 완료했어요${stocked ? ` · ${stocked}개 재고에 반영` : ""}`;
+    const undoMessage =
+      stocked === total
+        ? "재고 반영을 되돌렸어요"
+        : stocked
+          ? "구매 완료와 재고 반영을 되돌렸어요"
+          : "구매 완료를 되돌렸어요";
     setCheckout(null);
-    setCheckoutChecks([]);
-    setRestockUndo(undoToken ? { token: undoToken, message } : null);
+    checkoutChecks.current = [];
+    setRestockUndo(
+      undoToken ? { token: undoToken, message, undoMessage } : null,
+    );
     setMessage(message);
   }, []);
   const onToastOpenChange = useCallback(
@@ -192,7 +214,6 @@ export function useCartPageActions(
     checked,
     pending,
     busy,
-    batchPending,
     pendingIds: action.pendingIds,
     openedRow,
     onOpenedRowChange: setOpenedRow,
@@ -201,6 +222,7 @@ export function useCartPageActions(
     checkout,
     onProcessItems,
     onWrite,
+    onBeforeCloseCheckout,
     onCloseCheckout,
     onCheckoutDone,
     onClear,

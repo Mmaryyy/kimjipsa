@@ -226,6 +226,7 @@ export function useCartActions() {
     onSuccess: (_result, command) => {
       if (
         command.action === "restock" ||
+        command.action === "checkout" ||
         command.action === "undo-restock" ||
         command.action === "order"
       ) {

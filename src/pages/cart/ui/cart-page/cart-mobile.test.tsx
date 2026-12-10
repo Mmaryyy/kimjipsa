@@ -2,6 +2,7 @@ import { ConfirmTestProvider as ConfirmProvider } from "@/shared/ui/confirm-test
 import type { ReactElement } from "react";
 import { readFileSync } from "node:fs";
 import {
+  act,
   cleanup,
   fireEvent,
   render as renderWithoutConfirm,
@@ -48,7 +49,14 @@ vi.mock("@/entities/inventory-item", () => ({
 vi.mock("@/features/cart-add", () => ({
   useCartAdd: () => ({ pending: false }),
 }));
-afterEach(cleanup);
+const resizeObserver = globalThis.ResizeObserver;
+afterEach(async () => {
+  cleanup();
+  // Sheet history cleanup finishes before the next overlay test starts.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  vi.unstubAllGlobals();
+  vi.stubGlobal("ResizeObserver", resizeObserver);
+});
 beforeEach(() => {
   state.offline = false;
   state.items = ["달걀", "두부"].map((name) => ({
@@ -134,20 +142,17 @@ describe("CART-03 CART-07 CART-13 CART-14 제자리 처리", () => {
     expect(actions).toHaveAttribute("inert");
     expect(actions).toHaveAttribute("aria-hidden", "true");
   });
-  it("SCN-CART-5 반영 없이 닫으면 체크를 유지해요", async () => {
+  it("SCN-CART-5 나중에 하기는 확인 없이 닫고 체크와 포커스를 복원해요", async () => {
     state.items[0]!.is_checked = true;
     showCart();
-    fireEvent.click(screen.getByRole("button", { name: "구매 완료(1)" }));
+    const opener = screen.getByRole("button", { name: "구매 완료(1)" });
+    opener.focus();
+    fireEvent.click(opener);
     await screen.findByRole("dialog", { name: "재고 반영" });
-    fireEvent.click(screen.getByRole("button", { name: "반영 없이 닫기" }));
-    fireEvent.click(
-      within(screen.getByRole("alertdialog")).getByRole("button", {
-        name: "닫기",
-      }),
-    );
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "나중에 할게요" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(state.write).not.toHaveBeenCalled();
     expect(screen.getByRole("checkbox", { name: "달걀 담음" })).toBeChecked();
   });
@@ -284,7 +289,7 @@ describe("CART-07 INV-12 SCN-CART-4 반영 시트 되돌리기 토스트", () =>
       });
       const token = crypto.randomUUID();
       state.write.mockImplementation(async (command) => {
-        if (command.action === "restock") {
+        if (command.action === "checkout") {
           const purchased = [...state.items];
           state.items = [];
           return {
@@ -311,6 +316,12 @@ describe("CART-07 INV-12 SCN-CART-4 반영 시트 되돌리기 토스트", () =>
         });
       fireEvent.click(screen.getByRole("button", { name: "재고에 반영" }));
       const undo = await screen.findByRole("button", { name: "되돌리기" });
+      const command = state.write.mock.calls[0]![0];
+      expect(command.action).toBe("checkout");
+      expect(command.entries).toHaveLength(2);
+      expect(
+        command.entries.every((entry: object) => !("stock" in entry)),
+      ).toBe(true);
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(
         screen.queryByRole("checkbox", { name: "달걀 담음" }),
@@ -334,4 +345,179 @@ describe("CART-07 INV-12 SCN-CART-4 반영 시트 되돌리기 토스트", () =>
       ).not.toBeInTheDocument();
     },
   );
+});
+
+describe.each([false, true])("KIMJIPSA-4 시트 닫기 (터치: %s)", (coarse) => {
+  beforeEach(() => {
+    vi.stubGlobal("PointerEvent", MouseEvent);
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        matches: query === "(pointer: coarse)" && coarse,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    );
+  });
+
+  it("SCN-CART-5 바깥 누르기 취소는 시트로, 최종 닫기는 장바구니 동작으로 돌아가요", async () => {
+    state.items[0]!.is_checked = true;
+    showCart();
+    const opener = screen.getByRole("button", { name: "구매 완료(1)" });
+    opener.focus();
+    fireEvent.click(opener);
+    const sheet = await screen.findByRole("dialog", { name: "재고 반영" });
+    const toggle = within(sheet).getByRole("switch");
+    fireEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    if (document.activeElement instanceof HTMLElement)
+      document.activeElement.blur();
+    const overlay = document.querySelector(".kj-overlay")!;
+    fireEvent.pointerDown(overlay, { button: 0 });
+    fireEvent.pointerUp(overlay, { button: 0 });
+    fireEvent.click(overlay, { button: 0 });
+    const confirmBox = await screen.findByRole("alertdialog");
+    fireEvent.click(
+      within(confirmBox).getByRole("button", { name: "취소하기" }),
+    );
+    await waitFor(() =>
+      expect(sheet.contains(document.activeElement)).toBe(true),
+    );
+    expect(toggle).not.toBeChecked();
+    if (coarse) {
+      const handle = sheet.querySelector("[data-vaul-handle]")!;
+      Object.assign(handle, { setPointerCapture: vi.fn() });
+      // Vaul ignores drags during its opening animation.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      });
+      fireEvent.pointerDown(handle, { clientY: 10 });
+      fireEvent.pointerMove(handle, { clientY: 210 });
+      expect(sheet.style.transform).toBe("translate3d(0, 200px, 0)");
+      // JSDOM keeps translate3d instead of computing a transform matrix.
+      sheet.style.transform = "matrix(1, 0, 0, 1, 0, 200)";
+      fireEvent.pointerUp(handle, { clientY: 210 });
+    } else {
+      fireEvent.keyDown(sheet, { key: "Escape" });
+    }
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "닫기",
+      }),
+    );
+    await waitFor(() => expect(opener).toHaveFocus());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(state.write).not.toHaveBeenCalled();
+    fireEvent.click(opener);
+    expect(await screen.findByRole("switch")).toBeChecked();
+  });
+
+  it.each(["푸터", "Escape"])(
+    "SCN-CART-5 미체크 스와이프를 %s로 닫을 때 복원을 기다리고 실패하면 재시도해요",
+    async (trigger) => {
+      const failed = Promise.withResolvers<void>();
+      const retry = Promise.withResolvers<void>();
+      const write = state.write.getMockImplementation()!;
+      state.write.mockImplementation((command) => {
+        if (command.action !== "check" || command.checked)
+          return write(command);
+        const rollback = state.write.mock.calls.length === 2 ? failed : retry;
+        return rollback.promise.then(() => write(command));
+      });
+      showCart();
+      const row = screen
+        .getByRole("checkbox", { name: "달걀 담음" })
+        .closest("li")!;
+      row.focus();
+      fireEvent.keyDown(row, { key: "ArrowLeft" });
+      const opener = within(row).getByRole("button", {
+        name: "달걀 구매 완료",
+      });
+      opener.focus();
+      fireEvent.click(opener);
+      const sheet = await screen.findByRole("dialog", { name: "재고 반영" });
+      expect(state.items[0]?.is_checked).toBe(true);
+      const skip = within(sheet).getByRole("button", { name: "나중에 할게요" });
+      if (trigger === "푸터") {
+        fireEvent.click(skip);
+        expect(skip).toBeDisabled();
+        expect(
+          within(sheet).getByRole("button", { name: "구매 완료만" }),
+        ).toBeDisabled();
+        fireEvent.click(skip);
+        fireEvent.keyDown(sheet, { key: "Escape" });
+        expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      } else {
+        fireEvent.keyDown(sheet, { key: "Escape" });
+        const alert = screen.getByRole("alertdialog");
+        fireEvent.click(within(alert).getByRole("button", { name: "닫기" }));
+        expect(
+          within(alert).getByRole("button", { name: "처리하고 있어요" }),
+        ).toBeDisabled();
+      }
+      expect(state.write).toHaveBeenCalledTimes(2);
+      expect(sheet).toBeInTheDocument();
+      await act(async () => failed.reject(new Error("담음 상태 복원 실패")));
+      const retrySurface =
+        trigger === "푸터" ? sheet : screen.getByRole("alertdialog");
+      expect(within(retrySurface).getByRole("alert")).toHaveTextContent(
+        "담음 상태 복원 실패",
+      );
+      expect(state.items[0]?.is_checked).toBe(true);
+      fireEvent.click(
+        within(retrySurface).getByRole("button", {
+          name: trigger === "푸터" ? "다시 시도하기" : "닫기",
+        }),
+      );
+      expect(retrySurface).toBeInTheDocument();
+      await act(async () => retry.resolve());
+      await waitFor(() => expect(row).toHaveFocus());
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(sheet).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("checkbox", { name: "달걀 담음" }),
+      ).not.toBeChecked();
+      expect(state.write).toHaveBeenCalledTimes(3);
+    },
+  );
+});
+
+it("CART-09 재고 없이 구매하면 장바구니 제목으로 포커스를 돌리고 한 번에 되돌려요", async () => {
+  state.items[0]!.is_checked = true;
+  const token = crypto.randomUUID();
+  const before = structuredClone(state.items);
+  state.write.mockImplementation(async (command) => {
+    if (command.action === "checkout") {
+      state.items = state.items.filter((item) => item.id !== before[0]!.id);
+      return { undoToken: token, results: [] };
+    }
+    state.items = before;
+    return {};
+  });
+  showCart();
+  const opener = screen.getByRole("button", { name: "구매 완료(1)" });
+  opener.focus();
+  fireEvent.click(opener);
+  fireEvent.click(await screen.findByRole("switch"));
+  fireEvent.click(screen.getByRole("button", { name: "구매 완료만" }));
+  const undo = await screen.findByRole("button", { name: "되돌리기" });
+  expect(screen.getByText("1개 품목을 구매 완료했어요")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.getByRole("heading", { name: "장바구니" })).toHaveFocus(),
+  );
+  fireEvent.click(undo);
+  await waitFor(() =>
+    expect(state.write).toHaveBeenLastCalledWith({
+      action: "undo-restock",
+      token,
+    }),
+  );
+  expect(
+    await screen.findByRole("checkbox", { name: "달걀 담음" }),
+  ).toBeChecked();
+  expect(screen.getByText("구매 완료를 되돌렸어요")).toBeInTheDocument();
 });

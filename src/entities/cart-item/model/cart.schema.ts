@@ -40,6 +40,20 @@ export const restockEntrySchema = z.object({
   location_id: z.uuid(),
   expires_on: z.iso.date().nullable(),
 });
+const checkoutId = z.uuid().transform((id) => id.toLowerCase());
+const checkoutEntrySchema = z.union([
+  restockEntrySchema.strict().extend({
+    id: checkoutId,
+    unit_id: checkoutId,
+    category_id: checkoutId,
+    location_id: checkoutId,
+    expires_on: z.iso
+      .date()
+      .refine((date) => !date.startsWith("0000"))
+      .nullable(),
+  }),
+  z.strictObject({ id: checkoutId, stock: z.literal(false) }),
+]);
 export const frequentOverrideSchema = cartInputSchema
   .pick({
     name: true,
@@ -86,6 +100,17 @@ export const cartCommandSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("restock"),
     entries: z.array(restockEntrySchema).min(1).max(500),
+  }),
+  z.object({
+    action: z.literal("checkout"),
+    entries: z
+      .array(checkoutEntrySchema)
+      .min(1)
+      .max(500)
+      .refine(
+        (entries) =>
+          new Set(entries.map(({ id }) => id)).size === entries.length,
+      ),
   }),
 ]);
 export type CartInput = z.infer<typeof cartInputSchema>;

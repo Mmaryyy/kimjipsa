@@ -138,6 +138,7 @@ export const buttonStyles = cva(
         icon: "size-11 p-0",
         "icon-sm": "size-8 rounded-full p-0 [&_svg]:size-4",
         sm: "min-h-[var(--ctl-h-sm)] text-caption",
+        compact: "min-h-[var(--ctl-h)] px-1 text-caption",
         touch: "min-h-[var(--hit)] min-w-[var(--hit)]",
         md: "min-h-[var(--ctl-h)]",
         block: "min-h-[var(--ctl-h-lg)] w-full",

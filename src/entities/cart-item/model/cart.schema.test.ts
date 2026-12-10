@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cartInputSchema } from "./cart.schema";
+import { cartCommandSchema, cartInputSchema } from "./cart.schema";
 const item = {
   name: "두부",
   quantity: 1,
@@ -44,4 +44,36 @@ describe("CART-01 CART-10 CART-12 입력 검증", () => {
       false,
     );
   });
+});
+
+it("CART-07 CART-09 SCN-CART-4 validates the two checkout entry shapes and normalized IDs", () => {
+  const id = "8af0f4d5-5cba-4f0c-b045-bccb8113a52c";
+  const off = { id, stock: false };
+  const on = {
+    id: crypto.randomUUID(),
+    unit_id: crypto.randomUUID(),
+    category_id: crypto.randomUUID(),
+    location_id: crypto.randomUUID(),
+    quantity: 1,
+    expires_on: null,
+  };
+  const checkout = (entries: unknown) =>
+    cartCommandSchema.safeParse({ action: "checkout", entries });
+  expect(checkout([on, { ...off, id: id.toUpperCase() }]).data).toEqual({
+    action: "checkout",
+    entries: [on, off],
+  });
+  for (const invalid of [
+    [],
+    [off, { ...off, id: id.toUpperCase() }],
+    [off, { ...on, id }],
+    [{ ...off, id: "bad-id" }],
+    [{ ...off, quantity: 1 }],
+    [{ ...off, stock: "false" }],
+    [{ ...on, stock: true }],
+    [{ ...on, expires_on: "2027-02-30" }],
+    [{ ...on, quantity: "1" }],
+    Array.from({ length: 501 }, () => ({ ...off, id: crypto.randomUUID() })),
+  ])
+    expect(checkout(invalid).success).toBe(false);
 });
