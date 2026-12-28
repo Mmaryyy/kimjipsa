@@ -12,6 +12,7 @@ import {
   type ProjectTask,
   type TaskInput,
   type ProjectDecision,
+  type ProjectCommand,
 } from "@/entities/project";
 import { FormField, Select, TextButton } from "@/shared/ui";
 import ProjectDateControl from "../project-date-control";
@@ -31,6 +32,8 @@ function TaskEditor({
   task,
   choices,
   choicesEnabled,
+  initialTitle,
+  transfer,
   onClose,
 }: {
   projectId: string;
@@ -39,6 +42,11 @@ function TaskEditor({
   task?: ProjectTask;
   choices?: ProjectDecision[];
   choicesEnabled?: boolean;
+  initialTitle?: string;
+  transfer?: {
+    command: (item: TaskInput) => ProjectCommand;
+    savedPath: (id: string) => string;
+  };
   onClose: () => void;
 }) {
   const initialChoiceId = task
@@ -48,7 +56,7 @@ function TaskEditor({
     resolver: zodResolver(taskInput),
     defaultValues: {
       ...(task ?? {
-        title: "",
+        title: initialTitle ?? "",
         area_id: null,
         assignee_kind: "unassigned",
         assignee_id: null,
@@ -65,16 +73,20 @@ function TaskEditor({
   return (
     <ProjectFormSheet
       form={form}
-      title={task ? "할 일 수정" : "할 일 추가"}
+      title={transfer ? "고르기로 보내기" : task ? "할 일 수정" : "할 일 추가"}
+      savedPath={transfer?.savedPath}
       description="프로젝트에서 함께 관리할 할 일이에요."
       odId="prj-task-editor"
       onClose={onClose}
-      command={(item) => ({
-        action: "save_task",
-        id: task?.id,
-        projectId,
-        item,
-      })}
+      command={
+        transfer?.command ??
+        ((item) => ({
+          action: "save_task",
+          id: task?.id,
+          projectId,
+          item,
+        }))
+      }
       deletion={
         task && !initialChoiceId
           ? {

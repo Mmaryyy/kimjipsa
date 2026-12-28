@@ -13,11 +13,16 @@ import {
   type ProjectListItem,
   type ProjectListInput,
 } from "@/entities/project";
-import { ListEditor, ListItemEditor } from "@/features/project-edit";
+import {
+  ListEditor,
+  ListItemEditor,
+  TaskEditor,
+} from "@/features/project-edit";
 import { ApiError } from "@/shared/api";
 import { cn } from "@/shared/lib";
 import {
   Button,
+  Checkbox,
   EmptyState,
   ErrorState,
   List,
@@ -26,7 +31,6 @@ import {
   PageLayout,
   TextButton,
 } from "@/shared/ui";
-import CandidateList from "./CandidateList";
 import ProjectBackLink from "../project-header";
 
 const kindLabels = { candidates: "목록", people: "명단" };
@@ -84,7 +88,6 @@ function ListIndex({
         <ListEditor
           projectId={projectId}
           kind={kind}
-          lists={data.lists}
           onClose={() => setEditing(false)}
         />
       )}
@@ -348,6 +351,8 @@ function ListDetail({
 }) {
   const [settings, setSettings] = useState(false);
   const [editor, setEditor] = useState<string>();
+  const [selected, setSelected] = useState<string[]>([]);
+  const [transfer, setTransfer] = useState<{ id: string; items: string[] }>();
   const write = useProjectWrite();
   const candidate = list.kind === "candidates";
   const projectId = list.project_id;
@@ -392,7 +397,73 @@ function ListDetail({
       }}
     >
       {candidate ? (
-        <CandidateList list={list} data={data} onEdit={setEditor} />
+        <>
+          {items.length === 0 && (
+            <EmptyState message="아직 모은 항목이 없어요." />
+          )}
+          <List variant="divided">
+            {items.map((item) => (
+              <ListRow
+                key={item.id}
+                description={item.memo || undefined}
+                leading={
+                  data.project.modules.includes("decisions") && (
+                    <Checkbox
+                      aria-label={`${item.title} 전송 대상으로 선택`}
+                      checked={selected.includes(item.id)}
+                      onCheckedChange={(checked) =>
+                        setSelected((ids) =>
+                          checked === true
+                            ? [...ids, item.id]
+                            : ids.filter((id) => id !== item.id),
+                        )
+                      }
+                    />
+                  )
+                }
+              >
+                <TextButton onClick={() => setEditor(item.id)}>
+                  {item.title}
+                </TextButton>
+              </ListRow>
+            ))}
+          </List>
+          {data.project.modules.includes("decisions") && (
+            <Button
+              disabled={!items.some(({ id }) => selected.includes(id))}
+              onClick={() =>
+                setTransfer({
+                  id: crypto.randomUUID(),
+                  items: items
+                    .filter(({ id }) => selected.includes(id))
+                    .map(({ id }) => id),
+                })
+              }
+            >
+              고르기로 보내기
+            </Button>
+          )}
+          {transfer && (
+            <TaskEditor
+              projectId={projectId}
+              areas={data.areas}
+              members={data.members}
+              initialTitle={list.name}
+              transfer={{
+                command: (item) => ({
+                  action: "send_list_to_choice",
+                  projectId,
+                  listId,
+                  transferId: transfer.id,
+                  itemIds: transfer.items,
+                  item,
+                }),
+                savedPath: (id) => `/projects/${projectId}/choices/${id}`,
+              }}
+              onClose={() => setTransfer(undefined)}
+            />
+          )}
+        </>
       ) : (
         <PeopleRows
           list={list}
@@ -421,7 +492,6 @@ function ListDetail({
           projectId={projectId}
           list={list}
           kind={list.kind}
-          lists={data.lists}
           onClose={() => setSettings(false)}
         />
       )}
@@ -430,6 +500,11 @@ function ListDetail({
           key={editor}
           list={list}
           item={editing}
+          photos={
+            candidate
+              ? data.photos.filter(({ item_id }) => item_id === editing?.id)
+              : undefined
+          }
           onClose={() => setEditor(undefined)}
         />
       )}

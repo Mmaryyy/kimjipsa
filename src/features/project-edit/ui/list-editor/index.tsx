@@ -29,13 +29,11 @@ function ListEditor({
   projectId,
   kind,
   list,
-  lists,
   onClose,
 }: {
   projectId: string;
   kind: ProjectListInput["kind"];
   list?: ProjectListDefinition;
-  lists: ProjectListDefinition[];
   onClose: () => void;
 }) {
   const basePath = `/projects/${projectId}/lists`;
@@ -55,12 +53,6 @@ function ListEditor({
   const tags = useFieldArray({ control, name: "tags" });
   const watchedColumns = useWatch({ control, name: "columns" });
   const listKind = useWatch({ control, name: "kind" });
-  const sourceId = useWatch({ control, name: "quantity_list_id" });
-  const rosters = lists.filter(
-    (row) => row.kind === "people" && row.tags.length,
-  );
-  const source = rosters.find((row) => row.id === sourceId);
-
   function changeKind(next: ProjectListInput["kind"]) {
     setValue("quantity_list_id", null, { shouldDirty: true });
     setValue("quantity_tag_key", null, { shouldDirty: true });
@@ -105,38 +97,6 @@ function ListEditor({
           parse={(value) => changeKind(value)}
           inputProps={variant}
         />
-      )}
-      {listKind === "candidates" && (
-        <>
-          <Field
-            name="quantity_list_id"
-            label="수량 명단"
-            type="select"
-            noneLabel="수량 기준 없음"
-            options={rosters.map((roster) => ({
-              value: roster.id,
-              label: roster.name,
-            }))}
-            inputProps={variant}
-            parse={(value) => {
-              setValue("quantity_tag_key", null, { shouldDirty: true });
-              return value;
-            }}
-          />
-          {source && (
-            <Field
-              name="quantity_tag_key"
-              label="명단 태그"
-              type="select"
-              noneLabel="태그 선택"
-              options={source.tags.map((tag) => ({
-                value: tag.key,
-                label: tag.label,
-              }))}
-              inputProps={variant}
-            />
-          )}
-        </>
       )}
       <section aria-label="사용자 정의 칸" className="grid gap-3">
         <SectionHeader title="사용자 정의 칸" />

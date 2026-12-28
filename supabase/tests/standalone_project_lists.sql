@@ -3,7 +3,7 @@ begin;
 do $$
 declare
  actor uuid:=gen_random_uuid(); outsider uuid:=gen_random_uuid(); family uuid:=gen_random_uuid(); other_family uuid:=gen_random_uuid();
- project uuid; independent uuid; choice uuid; linked uuid; candidate uuid; task uuid; photo uuid; result jsonb;
+ project uuid; independent uuid; choice uuid; linked uuid; candidate uuid; task uuid; transfer jsonb; transferred uuid; photo uuid; result jsonb;
  first_column uuid:=gen_random_uuid(); second_column uuid:=gen_random_uuid();
 begin
  insert into auth.users(id) values(actor),(outsider);
@@ -42,7 +42,10 @@ begin
  candidate:=public.write_project_choice(jsonb_build_object('action','save_list_item','projectId',project,'listId',independent,'item',
    '{"title":"자료 하나","status":"selected","price":100,"links":[],"tags":[],"done_tags":[],"memo":"원문"}'::jsonb
    ||jsonb_build_object('values',jsonb_build_object(first_column::text,'원문 하나',second_column::text,'원문 둘'))));
- perform public.write_project_choice(jsonb_build_object('action','set_candidate_vote','projectId',project,'listId',independent,'id',candidate,'vote','up'));
+ begin
+  perform public.write_project_choice(jsonb_build_object('action','set_candidate_vote','projectId',project,'listId',independent,'id',candidate,'vote','up'));
+   raise exception 'standalone_vote_accepted';
+ exception when raise_exception then if sqlerrm<>'choices_reload_required' then raise; end if; end;
  photo:=public.write_project_choice(jsonb_build_object('action','reserve_list_photo','projectId',project,'listId',independent,'id',candidate,'uploadId',gen_random_uuid()));
  if not private.can_access_project_photo(family||'/'||candidate||'/'||photo||'.jpg',true) then raise exception 'standalone_photo_permission'; end if;
  begin
@@ -76,6 +79,15 @@ begin
  reset role;
  update public.projects set modules=array['lists','decisions'] where id=project;
  set local role authenticated;
+ transfer:=jsonb_build_object('projectId',project,'listId',independent,'transferId',gen_random_uuid(),'itemIds',jsonb_build_array(candidate),'item',
+    '{"title":"자료에서 고르기","area_id":null,"assignee_kind":"unassigned","assignee_id":null,"status":"todo","starts_on":null,"due_on":null,"depends_note":"","memo":""}'::jsonb);
+ perform public.transfer_project_list(transfer,'prepare');
+ transferred:=(public.transfer_project_list(transfer,'finish')->>'id')::uuid;
+ if transferred is null or (public.transfer_project_list(transfer,'prepare')->>'id')::uuid is distinct from transferred then raise exception 'transfer_retry'; end if;
+ if not exists(select from public.project_list_items where id=candidate and list_id=independent)
+ or not exists(select from public.project_list_items i join public.project_decisions d on d.candidate_list_id=i.list_id
+   where d.id=transferred and d.task_id is not null and i.id<>candidate and i.title='자료 하나' and i.status='candidate')
+ then raise exception 'transfer_copy_failed'; end if;
  perform public.write_project_choice(jsonb_build_object('action','delete_choice','projectId',project,'id',choice));
  if exists(select from public.project_lists where id=linked) or not exists(select from public.project_lists where id=independent) then raise exception 'choice_delete_boundary'; end if;
  perform public.write_project_choice(jsonb_build_object('action','delete_list','projectId',project,'id',independent));

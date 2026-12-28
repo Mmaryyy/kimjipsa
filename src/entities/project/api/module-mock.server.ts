@@ -295,7 +295,9 @@ export function seedProjectChoices(
   store: ProjectStore,
   members: ProjectMember[],
 ) {
-  for (const list of store.lists.filter(({ kind }) => kind === "candidates")) {
+  for (const list of store.lists.filter(
+    ({ kind, name }) => kind === "candidates" && name !== "여행 일정 후보",
+  )) {
     store.decisions.push({
       ...emptyChoiceResult,
       id: randomUUID(),

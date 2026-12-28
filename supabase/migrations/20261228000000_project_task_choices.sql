@@ -133,10 +133,22 @@ begin
   if operation in ('save_list','delete_list','disconnect_list_quantity','save_list_item','delete_list_item','set_list_tag_done','reserve_list_photo','finalize_list_photo','cancel_list_photo','delete_list_photo','reorder_list_photos') then
     lid:=case when operation in ('save_list','delete_list','disconnect_list_quantity') then target else (payload->>'listId')::uuid end;
     if operation='delete_list' and exists(select from public.project_decisions d where d.candidate_list_id=lid and d.project_id=project and d.family_id=family) then raise exception 'invalid_project'; end if;
+    if operation='save_list_item' and exists(select from public.project_lists
+      where id=lid and project_id=project and family_id=family and kind='candidates')
+      and not exists(select from public.project_decisions
+      where candidate_list_id=lid and project_id=project and family_id=family) then
+      payload := jsonb_set(payload,'{item,price}',coalesce(
+        (select to_jsonb(price) from public.project_list_items where id=target and list_id=lid and family_id=family),'null'));
+      return private.write_choice_candidate(payload);
+    end if;
     if operation='save_list_item' and payload->'preserveStatus'='true'::jsonb then return private.write_choice_candidate(payload); end if;
     return private.write_choice_list(payload);
   end if;
   if operation in ('set_candidate_vote','set_candidate_status','set_candidate_recipient') then
+    if not exists(select from public.project_decisions
+      where candidate_list_id=(payload->>'listId')::uuid and project_id=project and family_id=family) then
+      raise exception 'choices_reload_required';
+    end if;
     return private.write_choice_candidate(payload);
   end if;
   if not exists(select from public.projects where id=project and family_id=family and 'decisions'=any(modules)) then raise exception 'project_not_found'; end if;

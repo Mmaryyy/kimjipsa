@@ -396,6 +396,13 @@ export function writeMockList(
   )
     throw projectListNotFound();
   if (
+    !choice &&
+    (command.action === "set_candidate_vote" ||
+      command.action === "set_candidate_status" ||
+      command.action === "set_candidate_recipient")
+  )
+    throw invalid();
+  if (
     choice?.status === "decided" &&
     (command.action === "save_list" ||
       command.action === "delete_list" ||

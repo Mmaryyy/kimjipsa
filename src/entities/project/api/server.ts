@@ -5,7 +5,11 @@ import {
   projectListCommand,
   type ProjectListCommand,
 } from "../model/project-list.schema";
-import { readMockLists, writeMockList } from "./list-mock.server";
+import {
+  readMockLists,
+  saveMockListPhoto,
+  writeMockList,
+} from "./list-mock.server";
 import { ApiError } from "@/shared/api";
 import {
   createServerSupabaseClient,
@@ -568,6 +572,116 @@ export async function writeProject(
         ),
       };
     const actor = members[mock.perspective]!.user_id;
+    if (command.action === "send_list_to_choice") {
+      const key = `project-transfer:${actor}:${command.projectId}:${command.transferId}`;
+      const previous = mock.values.get(key) as
+        { request: string; id: string } | undefined;
+      const request = JSON.stringify(command);
+      if (previous) {
+        if (previous.request !== request)
+          throw new ApiError(
+            "state_conflict",
+            projectWriteErrors.state_conflict[1],
+            409,
+          );
+        return { id: previous.id };
+      }
+      const data = readMockLists(store, command.projectId);
+      const list = data.lists.find(
+        ({ id, kind, choice_id }) =>
+          id === command.listId && kind === "candidates" && !choice_id,
+      );
+      const sourceItems = data.listItems.filter(
+        ({ id, list_id }) =>
+          list_id === command.listId && command.itemIds.includes(id),
+      );
+      if (
+        !list ||
+        sourceItems.length !== command.itemIds.length ||
+        !store.projects.some(
+          ({ id, modules }) =>
+            id === command.projectId && modules.includes("decisions"),
+        )
+      )
+        throw new ApiError(
+          "project_not_found",
+          projectWriteErrors.project_not_found[1],
+          404,
+        );
+      const activeMembers = members.filter(
+        ({ user_id }) => !mock.values.has(`withdrawn:${user_id}`),
+      );
+      if (
+        !activeMembers.some(({ user_id }) => user_id === actor) ||
+        (command.item.area_id &&
+          !store.areas.some(
+            ({ id, project_id }) =>
+              id === command.item.area_id && project_id === command.projectId,
+          ))
+      )
+        throw new ApiError(
+          "invalid_project",
+          projectWriteErrors.invalid_project[1],
+          400,
+        );
+      const taskId = writeProjectMock(
+        store,
+        {
+          action: "save_task",
+          projectId: command.projectId,
+          item: command.item,
+        },
+        actor,
+        activeMembers.map(({ user_id }) => user_id),
+      );
+      const id = writeProjectChoiceMock(
+        store,
+        {
+          action: "save_choice",
+          projectId: command.projectId,
+          item: {
+            task_id: taskId,
+            question: command.item.title,
+            area_id: command.item.area_id,
+            due_on: command.item.due_on,
+          },
+        },
+        activeMembers,
+        actor,
+      );
+      const targetList = store.lists.find(({ id: listId }) =>
+        store.decisions.some(
+          (choice) => choice.id === id && choice.candidate_list_id === listId,
+        ),
+      )!;
+      targetList.columns = structuredClone(list.columns);
+      for (const source of sourceItems) {
+        const candidateId = crypto.randomUUID();
+        store.listItems.push({
+          ...structuredClone(source),
+          tags: [],
+          done_tags: [],
+          id: candidateId,
+          list_id: targetList.id,
+          status: "candidate",
+        });
+        for (const photo of data.photos.filter(
+          ({ item_id }) => item_id === source.id,
+        )) {
+          const files = store.photoFiles.get(photo.id);
+          if (files)
+            saveMockListPhoto(
+              store,
+              command.projectId,
+              targetList.id,
+              candidateId,
+              files,
+            );
+        }
+      }
+      mock.values.set(key, { request, id });
+      return { id };
+    }
     if (isChoiceCommand(command))
       return {
         id: writeProjectChoiceMock(
@@ -603,6 +717,77 @@ export async function writeProject(
     };
   }
   const { client } = await projectContext();
+  if (command.action === "send_list_to_choice") {
+    const invoke = async (operation: "prepare" | "finish" | "cancel") => {
+      const result = await client.rpc("transfer_project_list", {
+        payload: command,
+        operation,
+      });
+      throwDatabaseError(result.error, projectWriteErrors);
+      return result.data;
+    };
+    const prepared = z
+      .union([
+        z.object({ id: projectId }),
+        z.object({
+          photos: z.array(
+            z.object({
+              original: z.string(),
+              thumb: z.string(),
+              destination: z.string(),
+              thumbnail: z.string(),
+            }),
+          ),
+        }),
+      ])
+      .parse(await invoke("prepare"));
+    if ("id" in prepared) return prepared;
+    const storage = client.storage.from("project-photos");
+    try {
+      for (const photo of prepared.photos) {
+        for (const [source, destination] of [
+          [photo.original, photo.destination],
+          [photo.thumb, photo.thumbnail],
+        ]) {
+          const download = await storage.download(source);
+          if (download.error || !download.data)
+            throw new Error("source photo unavailable");
+          const upload = await storage.upload(destination, download.data, {
+            contentType: "image/jpeg",
+          });
+          if (
+            upload.error &&
+            upload.error.status !== 409 &&
+            upload.error.statusCode !== "409" &&
+            !(
+              "code" in upload.error &&
+              upload.error.code === "ResourceAlreadyExists"
+            )
+          )
+            throw upload.error;
+        }
+      }
+    } catch {
+      const canceled = z
+        .object({ id: projectId.optional() })
+        .parse(await invoke("cancel"));
+      if (canceled.id) return { id: canceled.id };
+      throw new ApiError(
+        "photo_upload_failed",
+        projectWriteErrors.photo_upload_failed[1],
+        502,
+      );
+    }
+    try {
+      return z.object({ id: projectId }).parse(await invoke("finish"));
+    } catch (error) {
+      const canceled = z
+        .object({ id: projectId.optional() })
+        .parse(await invoke("cancel"));
+      if (canceled.id) return { id: canceled.id };
+      throw error;
+    }
+  }
   if (
     (isChoiceCommand(command) ||
       isListCommand(command) ||

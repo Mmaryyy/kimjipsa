@@ -372,6 +372,7 @@ export function writeProjectMock(
     | ProjectModuleCommand
     | ProjectListCommand
     | ProjectBudgetCommand
+    | { action: "send_list_to_choice" }
   >,
   actor: string,
   members: string[],

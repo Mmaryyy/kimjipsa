@@ -237,6 +237,18 @@ export type ExpenseInput = z.infer<typeof expenseFields>;
 
 const child = { projectId, id: projectId.optional() };
 const existing = { projectId, id: projectId };
+export const sendListToChoiceCommand = z.object({
+  action: z.literal("send_list_to_choice"),
+  projectId,
+  listId: projectId,
+  transferId: projectId,
+  itemIds: z
+    .array(projectId)
+    .min(1)
+    .refine((items) => new Set(items).size === items.length),
+  item: taskInput,
+});
+
 export const projectChoiceCommand = z.discriminatedUnion("action", [
   z.object({ action: z.literal("delete_choice"), ...existing }),
   z.object({
@@ -340,6 +352,7 @@ export const projectBudgetCommand = z.discriminatedUnion("action", [
 export type ProjectBudgetCommand = z.infer<typeof projectBudgetCommand>;
 
 export const projectCommand = z.discriminatedUnion("action", [
+  sendListToChoiceCommand,
   projectChoiceCommand,
   projectModuleCommand,
   projectBudgetCommand,

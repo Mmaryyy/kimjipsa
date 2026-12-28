@@ -116,7 +116,7 @@ function ListItemEditor({
   const projectId = list.project_id;
   const listId = list.id;
   const candidate = list.kind === "candidates";
-  const noun = candidate ? "후보" : "사람";
+  const noun = candidate ? (list.choice_id ? "후보" : "항목") : "사람";
   const savedId = useRef(item?.id);
   const tagId = useId();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -281,14 +281,16 @@ function ListItemEditor({
       />
       {candidate && (
         <>
-          <Field
-            name="price"
-            label="가격"
-            type="number"
-            parse={(value) => (Number.isNaN(value) ? null : value)}
-            format={(value) => value ?? NaN}
-            inputProps={{ min: 0, step: "any", className: "text-left!" }}
-          />
+          {list.choice_id && (
+            <Field
+              name="price"
+              label="가격"
+              type="number"
+              parse={(value) => (Number.isNaN(value) ? null : value)}
+              format={(value) => value ?? NaN}
+              inputProps={{ min: 0, step: "any", className: "text-left!" }}
+            />
+          )}
           <Field
             name="links"
             label="링크 여러 개"

@@ -267,7 +267,7 @@ RPC는 요청자 가정을 사용하고 같은 가정의 카테고리·단위, h
 | `project_candidate_votes` | candidate_id, user_id, vote(up/down), 탈퇴 시 삭제 |
 | `project_decision_opinion_reactions` | opinion_id, user_id, reaction(up/down), 자기 의견 불가 |
 
-`project_decisions.task_id`는 같은 가정·프로젝트의 할 일 하나를 가리킨다. 새 고르기는 반드시 연결된 할 일에서 시작한다. 기존 값은 전환 내역에 보존한다.
+`project_decisions.task_id`는 같은 가정·프로젝트의 할 일 하나를 가리킨다. 새 고르기는 반드시 연결된 할 일에서 시작한다. 기존 값은 전환 내역에 보존한다. 독립 목록에서 보낸 사진은 가정 경로의 새 파일로 복제하며, 준비가 끝나면 할 일·고르기·후보를 함께 공개한다.
 
 ### 권한·쓰기
 

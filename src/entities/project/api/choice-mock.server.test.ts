@@ -155,7 +155,7 @@ function setup() {
   return { store, projectId, owner, partner, choice, write };
 }
 
-it("독립 후보 목록은 lists 권한으로 생성·사진·투표·선택하고 다시 읽어도 고르기가 되지 않는다", () => {
+it("PRJ-06 독립 목록은 사진을 보관하고 투표를 거절하며 다시 읽어도 고르기가 되지 않는다", () => {
   const values = new Map<string, unknown>();
   const store = projectMock(values, members);
   const project = store.projects[0];
@@ -197,17 +197,19 @@ it("독립 후보 목록은 lists 권한으로 생성·사진·투표·선택하
     },
     actor,
   );
-  writeMockList(
-    store,
-    {
-      action: "set_candidate_vote",
-      projectId: project.id,
-      listId,
-      id,
-      vote: "up",
-    },
-    actor,
-  );
+  expect(() =>
+    writeMockList(
+      store,
+      {
+        action: "set_candidate_vote",
+        projectId: project.id,
+        listId,
+        id,
+        vote: "up",
+      },
+      actor,
+    ),
+  ).toThrow();
   const bytes = new Blob(["photo"], { type: "image/jpeg" });
   saveMockListPhoto(store, project.id, listId, id, [bytes, bytes]);
   expect(store.decisions).toHaveLength(count);
@@ -215,11 +217,9 @@ it("독립 후보 목록은 lists 권한으로 생성·사진·투표·선택하
   const read = readMockLists(store, project.id);
   expect(read.lists.find((row) => row.id === listId)?.choice_id).toBeNull();
   expect(read.photos.some((photo) => photo.item_id === id)).toBe(true);
-  expect(read.candidateVotes).toContainEqual({
-    candidate_id: id,
-    user_id: actor,
-    vote: "up",
-  });
+  expect(
+    read.candidateVotes.some(({ candidate_id }) => candidate_id === id),
+  ).toBe(false);
   expect(read.lists.every((row) => !row.choice_id)).toBe(true);
   project.modules = ["decisions"];
   expect(
@@ -333,18 +333,19 @@ it("이전 결과 글과 확정 후보 ID, 일반 목록의 선택 이력을 구
     candidate: { id: matched.selected_candidate_id, title: "한정식집" },
   });
   expect(choice("폐백을 할까?").status).toBe("on_hold");
-  const history = choice("여행 일정 후보");
-  const list = store.lists.find(({ id }) => id === history.candidate_list_id)!;
-  const data = projectCandidates(list, { ...store, members });
-  expect(history.selected_candidate_id).toBeNull();
-  expect(data.previousSelections.map(({ title }) => title)).toEqual([
-    "파리에서 출발",
-    "로마에서 출발",
-  ]);
-  expect(data.candidates.map(({ status }) => status)).toEqual([
-    "candidate",
-    "candidate",
-  ]);
+  const list = store.lists.find(({ name }) => name === "여행 일정 후보")!;
+  expect(
+    store.decisions.some(
+      ({ candidate_list_id }) => candidate_list_id === list.id,
+    ),
+  ).toBe(false);
+  expect(
+    store.listItems
+      .filter(
+        ({ list_id, status }) => list_id === list.id && status === "selected",
+      )
+      .map(({ title }) => title),
+  ).toEqual(["파리에서 출발", "로마에서 출발"]);
 });
 
 it("100자가 넘는 이전 후보는 options에 원문을 두고 자르기 전에 최종 선택을 맞춘다", () => {
@@ -507,7 +508,7 @@ it("답례품은 미배정 인원이 있어도 확정하고 명단과 고르기 
   expect(readMockLists(store, projectId).photos.length).toBeGreaterThan(0);
   store.projects[0].modules = ["lists"];
   expect(readMockLists(store, projectId).lists.map(({ kind }) => kind)).toEqual(
-    ["people", "candidates"],
+    ["people", "candidates", "candidates"],
   );
   expect(readMockLists(store, projectId).photos).toEqual([]);
 });
