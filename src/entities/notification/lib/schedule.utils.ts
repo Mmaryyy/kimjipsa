@@ -128,6 +128,7 @@ export function scheduledNotifications(
       (item) =>
         item.familyId === user.familyId &&
         (item.kind !== "task" ||
+          item.assigneeKind === "unassigned" ||
           item.assigneeKind === "together" ||
           (item.assigneeKind === "member" && item.assigneeId === user.id)),
     );
@@ -157,7 +158,11 @@ export function scheduledNotifications(
       }
       if (
         todaysEvents.length ||
-        deadlines.some((item) => item.date === today)
+        deadlines.some(
+          (item) =>
+            item.date === today &&
+            (item.kind !== "task" || item.assigneeKind !== "unassigned"),
+        )
       ) {
         const times = todaysEvents
           .map((event) => {

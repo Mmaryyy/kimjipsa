@@ -260,6 +260,7 @@ export async function readHomeDeadlines(): Promise<HomeDeadline[]> {
       if (
         project.modules.includes("decisions") &&
         decision.project_id === project.id &&
+        !decision.task_id &&
         decision.status === "discussing"
       )
         push(decision.id, decision.question, "decision", decision.due_on);

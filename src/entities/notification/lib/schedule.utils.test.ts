@@ -54,6 +54,19 @@ it("PRJ-12 SCN-PRJ-5 내일 마감 수신자를 걸러 오늘 마감 요약과 �
         assigneeKind: null,
         assigneeId: null,
       },
+      {
+        ...deadline,
+        id: "unassigned",
+        assigneeKind: "unassigned",
+        assigneeId: null,
+      },
+      {
+        ...deadline,
+        id: "unassigned-today",
+        date: "2026-10-22",
+        assigneeKind: "unassigned",
+        assigneeId: null,
+      },
       { ...deadline, id: "today", date: "2026-10-22" },
     ],
   });
@@ -68,10 +81,12 @@ it("PRJ-12 SCN-PRJ-5 내일 마감 수신자를 걸러 오늘 마감 요약과 �
     ["owner", "project_task_due", "together"],
     ["owner", "project_decision_due", "decision"],
     ["owner", "project_reservation_due", "booking"],
+    ["owner", "project_task_due", "unassigned"],
     ["owner", "morning_summary", undefined],
     ["spouse", "project_task_due", "together"],
     ["spouse", "project_decision_due", "decision"],
     ["spouse", "project_reservation_due", "booking"],
+    ["spouse", "project_task_due", "unassigned"],
   ]);
 });
 describe("CAL-10/11 예약 대상 · SCN-CAL-5~6", () => {
