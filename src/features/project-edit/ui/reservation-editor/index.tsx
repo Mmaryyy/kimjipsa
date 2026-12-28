@@ -3,7 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import {
-  reservationInput,
+  reservationWriteInput,
   reservationKindLabels,
   reservationKinds,
   reservationStatusLabels,
@@ -46,7 +46,7 @@ function ReservationEditor({
   onClose: () => void;
 }) {
   const form = useForm<ReservationInput>({
-    resolver: zodResolver(reservationInput),
+    resolver: zodResolver(reservationWriteInput),
     defaultValues: reservation ?? emptyReservation,
   });
 
@@ -155,7 +155,7 @@ function ReservationEditor({
           name={name}
           label={label}
           type="number"
-          inputProps={{ min: 0, step: "any" }}
+          inputProps={{ min: 0, step: 1 }}
           format={(amount) => amount ?? NaN}
           parse={(amount) => (Number.isNaN(amount) ? null : amount)}
         />

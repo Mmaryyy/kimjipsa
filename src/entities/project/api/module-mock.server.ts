@@ -24,6 +24,8 @@ import {
   writeMockList,
 } from "./list-mock.server";
 
+export const mockRailReservationId = "66896973-6ded-4f75-b9f3-6e19e3a29a0b";
+
 export function moduleFixtures(
   project_id: string,
   areas: { travel: string; photos: string; meeting: string },
@@ -153,7 +155,7 @@ export function moduleFixtures(
       },
       {
         ...reservation,
-        id: randomUUID(),
+        id: mockRailReservationId,
         kind: "transport",
         status: "planned",
         title: "파리 → 로마 기차",
@@ -785,6 +787,17 @@ export async function writeProjectModuleMock(
       break;
     }
     case "delete_reservation":
+      if (
+        (store.reservations[index]?.paid_amount ?? 0) > 0 ||
+        store.expenses.some(({ reservation_id }) => reservation_id === id)
+      )
+        throw new ApiError(
+          "project_reservation_has_payment",
+          "결제 기록이 남아 있는 예약은 삭제할 수 없어요.",
+          409,
+        );
+      store.reservations.splice(index, 1);
+      break;
     case "delete_itinerary":
       store[section].splice(index, 1);
       break;

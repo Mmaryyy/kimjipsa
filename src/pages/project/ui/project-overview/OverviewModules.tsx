@@ -27,16 +27,26 @@ function OverviewModules({
     0,
   );
   const unpaid = reservations
-    .filter((item) => item.status !== "cancelled")
+    .filter(
+      (item) =>
+        item.status !== "cancelled" &&
+        item.status !== "reviewing" &&
+        Number.isInteger(item.total_amount ?? 0) &&
+        Number.isInteger(item.paid_amount ?? 0),
+    )
     .reduce(
       (sum, item) =>
-        sum + BigInt((item.total_amount ?? 0) - (item.paid_amount ?? 0)),
+        sum + BigInt(item.total_amount ?? 0) - BigInt(item.paid_amount ?? 0),
       BigInt(0),
     );
   const dates = itinerary
     .flatMap((item) => [item.starts_on, item.ends_on ?? item.starts_on])
     .sort();
-  const budget = projectBudget(expenses, project.budget_limit);
+  const budget = projectBudget(
+    expenses,
+    project.budget_limit,
+    data.budgetReservations ?? reservations,
+  );
   const cap =
     project.budget_limit === null
       ? "상한 미정"

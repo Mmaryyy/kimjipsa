@@ -185,6 +185,14 @@ export const reservationInput = z
     { path: ["paid_amount"], message: "결제액은 총액 이내로 입력해 주세요." },
   );
 
+export const reservationWriteInput = reservationInput.refine(
+  ({ total_amount, paid_amount }) =>
+    [total_amount, paid_amount].every(
+      (value) => value === null || Number.isInteger(value),
+    ),
+  { path: ["total_amount"], message: "예약 금액은 정수 원으로 입력해 주세요." },
+);
+
 export const itineraryInput = z
   .object({
     starts_on: date,
@@ -312,7 +320,7 @@ export const projectModuleCommand = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("save_reservation"),
     ...child,
-    item: reservationInput,
+    item: reservationWriteInput,
   }),
   z.object({ action: z.literal("delete_reservation"), ...existing }),
   z.object({

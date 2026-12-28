@@ -4,7 +4,11 @@ import { addDays, format, parseISO } from "date-fns";
 import { projectToday } from "../model/project-date.utils";
 import { ApiError } from "@/shared/api";
 import { listFixtures, removeMockListItems } from "./list-mock.server";
-import { moduleFixtures, seedProjectChoices } from "./module-mock.server";
+import {
+  mockRailReservationId,
+  moduleFixtures,
+  seedProjectChoices,
+} from "./module-mock.server";
 import type {
   ProjectCommand,
   ProjectChoiceCommand,
@@ -260,6 +264,7 @@ export function projectMock(
     },
     {
       title: "파리 → 로마 기차",
+      reservation_id: mockRailReservationId,
       estimated_amount: 312_000,
       planned_on: date(7),
     },

@@ -46,6 +46,43 @@ describe("PRJ-10 예산·지출", () => {
     );
   });
 
+  it("SCN-PRJ-4 부분결제 예약과 연결 지출은 한 번 계산한다", () => {
+    const reservation = {
+      id: second,
+      title: "기차",
+      status: "booked" as const,
+      total_amount: 312_000,
+      paid_amount: 100_000,
+      payment_deadline: "2026-12-31",
+    };
+    const linked = {
+      ...expense,
+      reservation_id: second,
+      estimated_amount: 312_000,
+      actual_amount: 100_000,
+    };
+    const budget = projectBudget([linked], null, [reservation]);
+    expect(budget).toMatchObject({
+      estimated: BigInt(312_000),
+      actual: BigInt(100_000),
+      remaining: BigInt(212_000),
+      monthly: [
+        {
+          month: "2026-12",
+          estimated: BigInt(312_000),
+          actual: BigInt(100_000),
+        },
+      ],
+    });
+    expect(
+      projectBudget([linked], null, [{ ...reservation, status: "cancelled" }]),
+    ).toMatchObject({
+      estimated: BigInt(0),
+      actual: BigInt(100_000),
+      remaining: BigInt(0),
+    });
+  });
+
   it("실제액이 0원이어도 실제 결제일과 결제자가 필요하다", () => {
     const result = expenseInput().safeParse({
       ...expense,

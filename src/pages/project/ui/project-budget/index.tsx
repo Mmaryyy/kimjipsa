@@ -1,3 +1,4 @@
+import Link from "next/link";
 import {
   projectBudget,
   projectDeadlineDays,
@@ -117,28 +118,33 @@ const ProjectBudget = ({ data, editor, setEditor }: Props) => {
   const amountFormat = account?.amountFormat ?? "won";
   const today = projectToday();
   const limit = project.budget_limit;
-  const budget = projectBudget(expenses, limit);
+  const reservations = data.budgetReservations ?? data.reservations;
+  const budget = projectBudget(expenses, limit, reservations);
+  const manualExpenses = expenses.filter(
+    ({ reservation_id }) => !reservation_id,
+  );
+  const manualBudget = projectBudget(manualExpenses, limit);
   const groups = [
     {
       label: "결제 예정",
       empty: "결제할 지출이 없어요.",
-      items: expenses
+      items: manualExpenses
         .filter(({ actual_amount }) => actual_amount === null)
         .sort((a, b) =>
           (a.planned_on ?? "9").localeCompare(b.planned_on ?? "9"),
         ),
-      amount: budget.remaining,
+      amount: manualBudget.remaining,
     },
     {
       label: "결제함",
       empty: "아직 결제한 지출이 없어요.",
-      items: expenses
+      items: manualExpenses
         .filter(({ actual_amount }) => actual_amount !== null)
         .sort((a, b) => (b.paid_on ?? "").localeCompare(a.paid_on ?? "")),
-      amount: budget.actual,
+      amount: manualBudget.actual,
     },
   ];
-  const editing = expenses.find(({ id }) => id === editor);
+  const editing = manualExpenses.find(({ id }) => id === editor);
 
   return (
     <>
@@ -188,6 +194,40 @@ const ProjectBudget = ({ data, editor, setEditor }: Props) => {
           ))}
         </div>
       </section>
+      {reservations.length > 0 && (
+        <section className="mt-6">
+          <SectionHeader title="예약에서 반영한 금액" />
+          <List variant="divided">
+            {reservations.map((reservation) => {
+              const amount =
+                reservation.total_amount === null ||
+                reservation.status === "cancelled"
+                  ? "예정액 없음"
+                  : `예정 ${formatAmount(reservation.total_amount, amountFormat)}`;
+              const paid =
+                reservation.paid_amount === null
+                  ? "결제액 미기록"
+                  : `결제 ${formatAmount(reservation.paid_amount, amountFormat)}`;
+              return (
+                <ListRow
+                  key={reservation.id}
+                  description={`${amount} · ${paid}`}
+                >
+                  {project.modules.includes("reservations") ? (
+                    <Link
+                      href={`/projects/${project.id}/reservations?edit=${reservation.id}`}
+                    >
+                      {reservation.title}
+                    </Link>
+                  ) : (
+                    reservation.title
+                  )}
+                </ListRow>
+              );
+            })}
+          </List>
+        </section>
+      )}
       <section
         aria-labelledby="prj-monthly-title"
         className="mt-6"

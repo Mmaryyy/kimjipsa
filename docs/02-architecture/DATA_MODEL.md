@@ -261,13 +261,15 @@ RPC는 요청자 가정을 사용하고 같은 가정의 카테고리·단위, h
 | `project_list_items` | list_id, title, status, price, links(text[]), values(jsonb), tags(text[]), done_tags(text[]), memo, sort_order |
 | `project_reservations` | project_id, area_id, title, kind, status, starts_on, ends_on, reference_no, links, cancel_deadline, payment_deadline, total_amount, paid_amount, memo, event_id |
 | `project_itinerary` | project_id, starts_on, ends_on, place, title, links, memo, event_id |
-| `project_expenses` | project_id, area_id, title, estimated_amount, planned_on, actual_amount, paid_on, payer_id, links, memo |
+| `project_expenses` | project_id, area_id, title, estimated_amount, planned_on, actual_amount, paid_on, payer_id, links, memo, reservation_id(확인된 중복만 연결) |
 | `project_photos` | item_id, storage_path, thumb_path, created_by |
 | `project_candidate_recipients` | list_id, candidate_id, person_id (같은 후보 목록에서 사람당 하나, g205) |
 | `project_candidate_votes` | candidate_id, user_id, vote(up/down), 탈퇴 시 삭제 |
 | `project_decision_opinion_reactions` | opinion_id, user_id, reaction(up/down), 자기 의견 불가 |
 
 `project_decisions.task_id`는 같은 가정·프로젝트의 할 일 하나를 가리킨다. 새 고르기는 반드시 연결된 할 일에서 시작한다. 기존 값은 전환 내역에 보존한다. 독립 목록에서 보낸 사진은 가정 경로의 새 파일로 복제하며, 준비가 끝나면 할 일·고르기·후보를 함께 공개한다.
+
+예산은 예약을 조회 시 계산한다. 확인된 중복은 같은 프로젝트의 예약과 지출을 1:1로 연결하여 예약 금액을 집계하고 원본 지출과 그 결제일을 보존한다.
 
 ### 권한·쓰기
 

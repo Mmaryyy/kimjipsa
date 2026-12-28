@@ -133,6 +133,7 @@ type ProjectItineraryRow = ProjectChildRow & {
   event_id: string | null;
 };
 type ProjectExpenseRow = ProjectChildRow & {
+  reservation_id: string | null;
   area_id: string | null;
   title: string;
   estimated_amount: number | null;

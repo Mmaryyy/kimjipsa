@@ -76,6 +76,15 @@ export const itineraryRow = itineraryInput.safeExtend({
 });
 export type ProjectDecision = z.infer<typeof decisionRow>;
 export type ProjectReservation = z.infer<typeof reservationRow>;
+export type BudgetReservation = Pick<
+  ProjectReservation,
+  | "id"
+  | "title"
+  | "status"
+  | "total_amount"
+  | "paid_amount"
+  | "payment_deadline"
+>;
 export type ProjectItinerary = z.infer<typeof itineraryRow>;
 export const taskRow = taskInput.safeExtend({
   ...childIdentity,
@@ -146,7 +155,10 @@ export type ProjectListDefinition = z.infer<typeof projectListRow>;
 export type ProjectListItem = z.infer<typeof projectListItemRow>;
 export type ProjectPhoto = z.infer<typeof projectPhotoRow>;
 
-export const expenseRow = expenseFields.extend(childIdentity);
+export const expenseRow = expenseFields.extend({
+  ...childIdentity,
+  reservation_id: projectId.nullable().optional(),
+});
 export type ProjectExpense = z.infer<typeof expenseRow>;
 
 export type ProjectDetail = {
@@ -158,6 +170,7 @@ export type ProjectDetail = {
   members: ProjectMember[];
   decisions: ProjectDecision[];
   reservations: ProjectReservation[];
+  budgetReservations?: BudgetReservation[];
   itinerary: ProjectItinerary[];
   lists: ProjectListDefinition[];
   listItems: ProjectListItem[];

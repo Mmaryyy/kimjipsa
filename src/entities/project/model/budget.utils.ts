@@ -1,9 +1,10 @@
-import type { ProjectExpense } from "../api/type";
+import type { BudgetReservation, ProjectExpense } from "../api/type";
 const zero = BigInt(0);
 
 export function projectBudget(
   expenses: ProjectExpense[],
   limit: number | null,
+  reservations: BudgetReservation[] = [],
 ) {
   let estimated = zero;
   let actual = zero;
@@ -21,7 +22,13 @@ export function projectBudget(
     monthly.set(month, row);
   }
 
+  const linked = new Map(
+    expenses
+      .filter(({ reservation_id }) => reservation_id)
+      .map((row) => [row.reservation_id, row]),
+  );
   for (const expense of expenses) {
+    if (expense.reservation_id) continue;
     if (expense.estimated_amount !== null) {
       const amount = BigInt(expense.estimated_amount);
       estimated += amount;
@@ -32,6 +39,32 @@ export function projectBudget(
       const amount = BigInt(expense.actual_amount);
       actual += amount;
       addMonth(expense.paid_on, amount, "actual");
+    }
+  }
+  for (const reservation of reservations) {
+    const total = reservation.total_amount;
+    const paid = reservation.paid_amount;
+    if (
+      total !== null &&
+      Number.isInteger(total) &&
+      reservation.status !== "cancelled"
+    ) {
+      estimated += BigInt(total);
+      addMonth(reservation.payment_deadline, BigInt(total), "estimated");
+      if (
+        reservation.status !== "reviewing" &&
+        (paid === null || Number.isInteger(paid))
+      )
+        remaining += BigInt(total) - BigInt(paid ?? 0);
+    }
+    if (paid !== null && Number.isInteger(paid)) {
+      actual += BigInt(paid);
+      const expense = linked.get(reservation.id);
+      addMonth(
+        expense?.actual_amount === paid ? expense.paid_on : null,
+        BigInt(paid),
+        "actual",
+      );
     }
   }
   return {

@@ -28,6 +28,7 @@ export {
   decisionReactions,
   type DecisionReaction,
   reservationInput,
+  reservationWriteInput,
   itineraryInput,
   expenseInput,
   budgetLimitInput,

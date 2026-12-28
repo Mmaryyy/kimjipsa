@@ -69,6 +69,14 @@ import {
 
 export const projectWriteErrors = {
   project_task_has_choice: [409, "후보가 연결된 할 일은 삭제할 수 없어요."],
+  project_reservation_has_payment: [
+    409,
+    "결제 기록이 남아 있는 예약은 삭제할 수 없어요.",
+  ],
+  project_reservation_whole_won: [
+    400,
+    "예약 금액은 정수 원으로 입력해 주세요.",
+  ],
   unauthorized: [401, "로그인이 필요해요."],
   family_required: [403, "가정에 먼저 참여해 주세요."],
   choices_reload_required: [409, "화면을 새로고침한 뒤 다시 시도해 주세요."],
@@ -107,6 +115,17 @@ export async function projectContext() {
       403,
     );
   return { client, familyId: membership.data.family_id };
+}
+
+function budgetReservation({
+  id,
+  title,
+  status,
+  total_amount,
+  paid_amount,
+  payment_deadline,
+}: z.infer<typeof reservationRow>) {
+  return { id, title, status, total_amount, paid_amount, payment_deadline };
 }
 
 async function allRows<T>(
@@ -295,6 +314,11 @@ export async function readProject(rawId: string): Promise<ProjectDetail> {
       familyId: family.id,
       ...readMockLists(store, id),
       project,
+      budgetReservations: project.modules.includes("budget")
+        ? store.reservations
+            .filter((row) => row.project_id === id)
+            .map(budgetReservation)
+        : [],
       expenses: project.modules.includes("budget")
         ? store.expenses.filter((row) => row.project_id === id)
         : [],
@@ -395,7 +419,7 @@ export async function readProject(rawId: string): Promise<ProjectDetail> {
             .range(from, to),
         )
       : [],
-    modules.includes("reservations")
+    modules.includes("reservations") || modules.includes("budget")
       ? allRows((from, to) =>
           client
             .from("project_reservations")
@@ -512,7 +536,12 @@ export async function readProject(rawId: string): Promise<ProjectDetail> {
     tasks: taskRow.array().parse(tasks),
     members: members.data ?? [],
     decisions: decisionRow.array().parse(decisions),
-    reservations: reservationRow.array().parse(reservations),
+    reservations: modules.includes("reservations")
+      ? reservationRow.array().parse(reservations)
+      : [],
+    budgetReservations: modules.includes("budget")
+      ? reservationRow.array().parse(reservations).map(budgetReservation)
+      : [],
     itinerary: itineraryRow.array().parse(itinerary),
     lists: projectListRow.array().parse(
       lists.map((list) => ({

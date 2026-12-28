@@ -32,12 +32,14 @@ const pages = {
 function ProjectModules({
   id,
   module,
+  initialEditor,
 }: {
   id: string;
   module: keyof typeof pages;
+  initialEditor?: string;
 }) {
   const query = useProject(id);
-  const [editor, setEditor] = useState<string>();
+  const [editor, setEditor] = useState<string | undefined>(initialEditor);
   const title = projectModuleLabels[module];
   const navigation = (
     <ProjectBackLink href={`/projects/${id}`} label="프로젝트 개요" />

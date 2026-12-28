@@ -141,10 +141,9 @@ function ReservationSummary({
   today: string;
   amountFormat: AmountFormat;
 }) {
-  const remaining = reservations.reduce(
-    (sum, row) => sum + remainingAmount(row),
-    0,
-  );
+  const remaining = reservations
+    .filter(({ status }) => status !== "reviewing")
+    .reduce((sum, row) => sum + remainingAmount(row), 0);
   const deadlines = reservations
     .flatMap((row) =>
       reservationDeadlines(row, today).map((deadline) => ({
