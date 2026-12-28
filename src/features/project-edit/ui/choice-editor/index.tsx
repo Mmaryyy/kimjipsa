@@ -10,7 +10,6 @@ import {
   type ProjectListDefinition,
 } from "@/entities/project";
 import { FormField, Select, Switch, TextButton } from "@/shared/ui";
-import ProjectDateControl from "../project-date-control";
 import ProjectFormSheet from "../project-form-sheet";
 
 const choiceFields = projectChoiceInput
@@ -47,19 +46,16 @@ export function ChoiceEditor({
 }) {
   const projectId = data.project.id;
   const rosters = data.lists.filter(({ kind }) => kind === "people");
-  const usedTasks = new Set(
-    data.decisions
-      .filter((row) => row.id !== choice?.id)
-      .map(({ task_id }) => task_id),
+  const task = data.tasks.find(
+    ({ id }) => id === (choice?.task_id ?? initialTaskId),
   );
-  const tasks = data.tasks.filter(({ id }) => !usedTasks.has(id));
   const quantityLocked = choice?.status === "decided";
   const form = useForm<ChoiceFields>({
     resolver: zodResolver(choiceFields),
     defaultValues: {
-      question: choice?.question ?? "",
-      due_on: choice?.due_on ?? null,
-      area_id: choice?.area_id ?? null,
+      question: task?.title ?? choice?.question ?? "",
+      due_on: task?.due_on ?? null,
+      area_id: task?.area_id ?? null,
       task_id: choice?.task_id ?? initialTaskId ?? null,
       multiple: Boolean(list?.quantity_list_id),
       rosterId: list?.quantity_list_id ?? null,
@@ -72,7 +68,8 @@ export function ChoiceEditor({
   return (
     <ProjectFormSheet
       form={form}
-      title={choice ? "고르기 설정" : "새 고르기"}
+      title={choice ? "고르기 설정" : "후보 붙이기"}
+      description={task?.title}
       submitLabel={choice ? "저장" : "만들기"}
       odId="prj-choice-editor"
       onClose={onClose}
@@ -105,37 +102,6 @@ export function ChoiceEditor({
             : null,
       })}
     >
-      <Field
-        name="question"
-        label="무엇을 고를까요?"
-        inputProps={{ maxLength: 100 }}
-      />
-      <div className="grid grid-cols-2 gap-3">
-        <Field
-          name="area_id"
-          label="영역"
-          type="select"
-          noneLabel="영역 없음"
-          inputProps={{ variant: "default" }}
-          options={data.areas.map(({ id, name }) => ({
-            value: id,
-            label: name,
-          }))}
-        />
-        <Field
-          name="due_on"
-          label="기한"
-          render={(field) => <ProjectDateControl {...field} label="기한" />}
-        />
-      </div>
-      <Field
-        name="task_id"
-        label="할 일과 연결"
-        type="select"
-        noneLabel="연결 안 함"
-        inputProps={{ variant: "default" }}
-        options={tasks.map(({ id, title }) => ({ value: id, label: title }))}
-      />
       <Field
         name="multiple"
         label="여러 개 골라 나눠 주기"

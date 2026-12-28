@@ -274,6 +274,33 @@ it("연결 목록은 목록 삭제로 우회할 수 없고 고르기 삭제는 �
   expect(store.lists.some((list) => list.id === rosterId)).toBe(true);
 });
 
+function addChoiceTask(
+  store: ReturnType<typeof projectMock>,
+  projectId: string,
+  title: string,
+) {
+  return writeProjectMock(
+    store,
+    {
+      action: "save_task",
+      projectId,
+      item: {
+        title,
+        area_id: null,
+        assignee_kind: "unassigned",
+        assignee_id: null,
+        status: "todo",
+        starts_on: null,
+        due_on: null,
+        depends_note: "",
+        memo: "",
+      },
+    },
+    members[0].user_id,
+    members.map(({ user_id }) => user_id),
+  );
+}
+
 it("decisions만 켜도 새 고르기는 전용 목록과 함께 생성된다", () => {
   const { store, projectId, write } = setup();
   store.projects[0].modules = ["decisions"];
@@ -284,7 +311,7 @@ it("decisions만 켜도 새 고르기는 전용 목록과 함께 생성된다", 
       question: "새 고르기",
       due_on: null,
       area_id: null,
-      task_id: null,
+      task_id: addChoiceTask(store, projectId, "새 고르기"),
     },
   });
   expect(
@@ -356,7 +383,12 @@ it("두 사람의 투표와 의견을 나누고 보류·확정·되돌리기의 
   const id = write({
     action: "save_choice",
     projectId,
-    item: { question: "교통편", due_on: null, area_id: null, task_id: null },
+    item: {
+      question: "교통편",
+      due_on: null,
+      area_id: null,
+      task_id: addChoiceTask(store, projectId, "교통편"),
+    },
   });
   const row = store.decisions.find((decision) => decision.id === id)!;
   const list = store.lists.find((list) => list.id === row.candidate_list_id)!;
@@ -629,60 +661,27 @@ it("수량 기준을 끄면 선택과 배정이 풀리고 이름을 바꾼 배�
   ).toEqual([]);
 });
 
-it("할 일 연결은 한 고르기에만 저장하고 완료 후 다시 골라도 할 일은 유지한다", () => {
-  const { store, projectId, owner, choice, write } = setup();
-  const task = store.tasks.find(
-    (row) => row.project_id === projectId && row.status !== "done",
-  )!;
-  const normal = choice("예식 시간대는?");
-  const gift = choice("답례품 후보");
-  const taskWrite = (command: Parameters<typeof writeProjectMock>[1]) =>
+it("PRJ-04 SCN-PRJ-1 연결한 할 일의 마감은 고르기에 반영하고 삭제는 막는다", () => {
+  const { store, projectId, owner, choice } = setup();
+  const row = choice("예식 시간대는?");
+  const task = store.tasks.find(({ id }) => id === row.task_id)!;
+  const writeTask = (command: Parameters<typeof writeProjectMock>[1]) =>
     writeProjectMock(
       store,
       command,
       owner,
       members.map(({ user_id }) => user_id),
     );
-  taskWrite({
+  writeTask({
     action: "save_task",
     projectId,
     id: task.id,
-    item: task,
-    choiceId: normal.id,
+    item: { ...task, due_on: "2027-04-15" },
   });
-  expect(choice("예식 시간대는?").task_id).toBe(task.id);
+  expect(choice("예식 시간대는?").due_on).toBe("2027-04-15");
   expect(() =>
-    write({
-      action: "save_choice",
-      projectId,
-      id: gift.id,
-      item: {
-        question: gift.question,
-        due_on: null,
-        area_id: null,
-        task_id: task.id,
-      },
-    }),
-  ).toThrow();
-  const candidate = store.listItems.find(
-    ({ list_id }) => list_id === normal.candidate_list_id,
-  )!;
-  write({
-    action: "finish_choice",
-    projectId,
-    id: normal.id,
-    candidateId: candidate.id,
-  });
-  taskWrite({ action: "set_task_done", projectId, id: task.id, done: true });
-  write({
-    action: "reopen_choice",
-    projectId,
-    id: normal.id,
-    expectedDecisionAt: choice("예식 시간대는?").decided_at,
-  });
-  expect(store.tasks.find(({ id }) => id === task.id)?.status).toBe("done");
-  taskWrite({ action: "delete_task", projectId, id: task.id });
-  expect(choice("예식 시간대는?").task_id).toBeNull();
+    writeTask({ action: "delete_task", projectId, id: task.id }),
+  ).toThrow("후보가 연결된");
 });
 
 it("정한 후보가 사라진 일반 고르기를 답례품으로 표시하지 않는다", () => {

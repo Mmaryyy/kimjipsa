@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { ProjectChoices } from "@/pages/project";
 
 export default async function Page({
@@ -8,10 +9,7 @@ export default async function Page({
   searchParams: Promise<{ task?: string | string[] }>;
 }) {
   const [{ id }, { task }] = await Promise.all([params, searchParams]);
-  return (
-    <ProjectChoices
-      id={id}
-      initialTaskId={typeof task === "string" ? task : undefined}
-    />
-  );
+  if (typeof task === "string")
+    redirect(`/projects/${id}/tasks?attach=${encodeURIComponent(task)}`);
+  return <ProjectChoices id={id} />;
 }

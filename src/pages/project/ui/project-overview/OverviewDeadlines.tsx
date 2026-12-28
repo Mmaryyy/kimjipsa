@@ -50,7 +50,8 @@ function collectDeadlines(
   }
   if (project.modules.includes("decisions")) {
     for (const item of decisions) {
-      if (item.status !== "discussing" || !item.due_on) continue;
+      if (item.task_id || item.status !== "discussing" || !item.due_on)
+        continue;
       const days = projectDeadlineDays(item.due_on, today);
       if (days > 14) continue;
       rows.push({
@@ -196,7 +197,12 @@ function OverviewDeadlines({
                     })
                   }
                 />
-                {content}
+                <Link
+                  className="flex min-w-0 flex-1 items-center"
+                  href={`/projects/${data.project.id}/tasks?task=${row.taskId}&edit=${row.taskId}`}
+                >
+                  {content}
+                </Link>
               </li>
             );
           })}

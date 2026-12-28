@@ -514,27 +514,11 @@ export function writeProjectMock(
       const item = command.item;
       if (item.assignee_id && !members.includes(item.assignee_id))
         throw new ApiError("invalid_project", "담당자를 다시 선택해 주세요.");
-      const choice = command.choiceId
-        ? store.decisions.find(
-            (row) =>
-              row.id === command.choiceId &&
-              row.project_id === project_id &&
-              row.candidate_list_id,
-          )
-        : undefined;
-      if (
-        command.choiceId &&
-        (!choice ||
-          (choice.task_id && choice.task_id !== id) ||
-          !store.projects.some(
-            (project) =>
-              project.id === project_id &&
-              project.modules.includes("decisions"),
-          ))
-      )
+      if (command.choiceId !== undefined)
         throw new ApiError(
-          "invalid_project",
-          "연결할 고르기를 다시 선택해 주세요.",
+          "choices_reload_required",
+          "화면을 새로고침한 뒤 다시 시도해 주세요.",
+          409,
         );
       const previous = store.tasks.find((row) => row.id === id);
       const done = item.status === "done";
@@ -551,12 +535,17 @@ export function writeProjectMock(
             : actor
           : null,
       });
-      if (command.choiceId !== undefined) {
-        for (const row of store.decisions) {
-          if (row.project_id === project_id && row.task_id === id)
-            row.task_id = null;
-        }
-        if (choice) choice.task_id = id;
+      for (const choice of store.decisions) {
+        if (choice.task_id !== id || choice.project_id !== project_id) continue;
+        Object.assign(choice, {
+          question: item.title,
+          area_id: item.area_id,
+          due_on: item.due_on,
+        });
+        const list = store.lists.find(
+          ({ id }) => id === choice.candidate_list_id,
+        );
+        if (list) list.name = item.title;
       }
       break;
     }
@@ -575,10 +564,13 @@ export function writeProjectMock(
       break;
     }
     case "delete_task":
+      if (store.decisions.some(({ task_id }) => task_id === id))
+        throw new ApiError(
+          "project_task_has_choice",
+          "후보가 연결된 할 일은 삭제할 수 없어요.",
+          409,
+        );
       remove(store.tasks);
-      for (const choice of store.decisions) {
-        if (choice.task_id === id) choice.task_id = null;
-      }
       break;
   }
   return id;

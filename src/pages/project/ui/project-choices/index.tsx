@@ -11,7 +11,6 @@ import {
   type ProjectChoice,
   type ProjectDetail,
 } from "@/entities/project";
-import { ChoiceEditor } from "@/features/project-edit";
 import { ApiError } from "@/shared/api";
 import {
   Button,
@@ -162,13 +161,7 @@ function ChoiceRow({
   );
 }
 
-export default function ProjectChoices({
-  id,
-  initialTaskId,
-}: {
-  id: string;
-  initialTaskId?: string;
-}) {
+export default function ProjectChoices({ id }: { id: string }) {
   const query = useProject(id);
   const [dismissedProject, setDismissedProject] = useState<string>();
   const storedNoticeHidden = useSyncExternalStore(
@@ -183,7 +176,6 @@ export default function ProjectChoices({
     () => false,
   );
   const noticeHidden = dismissedProject === id || storedNoticeHidden;
-  const [editorOpen, setEditorOpen] = useState(Boolean(initialTaskId));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const navigation = <ProjectBackLink href="/projects" label="프로젝트 목록" />;
   const unavailable =
@@ -192,7 +184,17 @@ export default function ProjectChoices({
   const enabled = data?.project.modules.includes("decisions");
   const choices = (enabled ? (data?.decisions ?? []) : []).flatMap((row) => {
     const parsed = projectChoiceRow.safeParse(row);
-    return parsed.success ? [parsed.data] : [];
+    const task = data?.tasks.find(({ id }) => id === row.task_id);
+    return parsed.success && task
+      ? [
+          {
+            ...parsed.data,
+            question: task.title,
+            area_id: task.area_id,
+            due_on: task.due_on,
+          },
+        ]
+      : [];
   });
   const groups = [
     {
@@ -219,11 +221,6 @@ export default function ProjectChoices({
         navigation,
         actions: data && (
           <>
-            {enabled && (
-              <Button variant="glass" onClick={() => setEditorOpen(true)}>
-                추가
-              </Button>
-            )}
             <Button variant="glass" onClick={() => setSettingsOpen(true)}>
               설정
             </Button>
@@ -271,8 +268,10 @@ export default function ProjectChoices({
             {choices.length === 0 ? (
               <div className="py-12 text-center">
                 <EmptyState message="아직 고르기가 없어요." />
-                <Button className="mt-4" onClick={() => setEditorOpen(true)}>
-                  고르기 만들기
+                <Button className="mt-4" asChild>
+                  <Link href={`/projects/${id}/tasks`}>
+                    할 일에서 후보 붙이기
+                  </Link>
                 </Button>
               </div>
             ) : (
@@ -302,18 +301,6 @@ export default function ProjectChoices({
           </>
         )}
       </div>
-      {editorOpen && enabled && data && (
-        <ChoiceEditor
-          data={data}
-          initialTaskId={
-            data.tasks.some(({ id }) => id === initialTaskId) &&
-            !choices.some(({ task_id }) => task_id === initialTaskId)
-              ? initialTaskId
-              : undefined
-          }
-          onClose={() => setEditorOpen(false)}
-        />
-      )}
       {settingsOpen && data && (
         <OverviewSettings data={data} onClose={() => setSettingsOpen(false)} />
       )}

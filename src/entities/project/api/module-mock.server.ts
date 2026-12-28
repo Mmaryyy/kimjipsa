@@ -350,6 +350,32 @@ export function seedProjectChoices(
       task_id: null,
     });
   }
+  for (const choice of store.decisions) {
+    const completedAt =
+      choice.status === "decided" ? (choice.decided_at ?? null) : null;
+    const id = randomUUID();
+    store.tasks.push({
+      id,
+      project_id: choice.project_id,
+      title: choice.question,
+      area_id: choice.area_id ?? null,
+      assignee_kind: "unassigned",
+      assignee_id: null,
+      starts_on: null,
+      due_on:
+        choice.status === "decided" && !completedAt ? null : choice.due_on,
+      status: completedAt
+        ? "done"
+        : choice.status === "discussing"
+          ? "todo"
+          : "on_hold",
+      depends_note: "",
+      memo: "",
+      completed_at: completedAt,
+      completed_by: choice.decided_by ?? null,
+    });
+    choice.task_id = id;
+  }
   if (members.length === 0) return;
   const upVotes = Map.groupBy(
     store.candidateVotes.filter(({ vote }) => vote === "up"),
@@ -386,8 +412,24 @@ export function writeProjectChoiceMock(
     (row) => row.id === project_id && row.modules.includes("decisions"),
   );
   if (!project) throw missing();
-  if (command.action === "save_choice")
+  if (command.action === "save_choice") {
+    const previous = store.decisions.find(({ id }) => id === command.id);
+    const taskId = previous?.task_id ?? command.item.task_id;
+    const task = store.tasks.find(
+      ({ id, project_id: parent }) => id === taskId && parent === project_id,
+    );
+    if (!task) throw invalid();
+    command = {
+      ...command,
+      item: {
+        task_id: task.id,
+        question: task.title,
+        area_id: task.area_id,
+        due_on: task.due_on,
+      },
+    };
     validateChoiceLinks(store, project_id, command.id, command.item, invalid);
+  }
   if (command.action === "save_choice" && !command.id) {
     const decision: ProjectChoice = {
       ...emptyChoiceResult,

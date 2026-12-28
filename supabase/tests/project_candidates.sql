@@ -12,6 +12,7 @@ declare
   roster uuid;
   candidates uuid;
   choice uuid;
+  task uuid;
   person uuid;
   ineligible uuid;
   first_candidate uuid;
@@ -40,9 +41,11 @@ begin
   roster := public.write_project_choice(jsonb_build_object('action', 'save_list', 'projectId', project,
     'item', jsonb_build_object('name', '가족 명단', 'kind', 'people', 'columns', '[]'::jsonb,
       'tags', jsonb_build_array(jsonb_build_object('key', tag, 'label', '답례품')))));
-  choice := public.write_project_choice(jsonb_build_object('action','save_choice','projectId',project,
+  task:=public.write_project(jsonb_build_object('action','save_task','projectId',project,'item',
+    '{"title":"고르기","area_id":null,"assignee_kind":"unassigned","assignee_id":null,"status":"todo","starts_on":null,"due_on":null,"depends_note":"","memo":""}'::jsonb));
+  choice := public.write_project_choice(jsonb_build_object('action','save_choice','projectUnifyContract',true,'projectId',project,
     'quantity',jsonb_build_object('listId',roster,'tagKey',tag),
-    'item',jsonb_build_object('question','후보 목록','area_id',null,'task_id',null,'due_on',null)));
+    'item',jsonb_build_object('question','후보 목록','area_id',null,'task_id',task,'due_on',null)));
   select candidate_list_id into candidates from public.project_decisions where id=choice;
   command := jsonb_build_object('action', 'save_list_item', 'projectId', project, 'listId', roster);
   person := public.write_project_choice(command || jsonb_build_object('item',

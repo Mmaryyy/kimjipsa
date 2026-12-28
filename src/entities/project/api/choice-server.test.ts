@@ -48,18 +48,24 @@ it("실서버 고르기와 사진 정렬을 새 RPC로 전달한다", async () =
     },
   ]) {
     await expect(
-      writeProject({ ...command, choicesContract: true }, vi.fn()),
+      writeProject(
+        { ...command, choicesContract: true, projectUnifyContract: true },
+        vi.fn(),
+      ),
     ).resolves.toEqual({ id: mocks.id });
     expect(mocks.rpc).toHaveBeenLastCalledWith("write_project_choice", {
-      payload: { ...command, choicesContract: true },
+      payload: {
+        ...command,
+        choicesContract: true,
+        projectUnifyContract: true,
+      },
     });
   }
 });
-it("할 일과 고르기 연결은 RPC 한 번에 저장한다", async () => {
+it("PRJ-04 할 일은 기존 RPC로 저장한다", async () => {
   const command = {
     action: "save_task",
     projectId: mocks.id,
-    choiceId: mocks.id,
     item: {
       title: "할 일",
       area_id: null,
@@ -73,8 +79,8 @@ it("할 일과 고르기 연결은 RPC 한 번에 저장한다", async () => {
     },
   };
   await writeProject(command, vi.fn());
-  expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("write_project_choice", {
-    payload: { ...command, choicesContract: true },
+  expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("write_project", {
+    payload: { ...command, choicesContract: true, projectUnifyContract: true },
   });
 });
 it("저장 계약 표식이 없는 옛 고르기 쓰기는 새로고침을 요구한다", async () => {

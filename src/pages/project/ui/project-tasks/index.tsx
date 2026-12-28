@@ -14,7 +14,7 @@ import {
   type ProjectTask,
 } from "@/entities/project";
 import { useAccount } from "@/features/account";
-import { TaskEditor } from "@/features/project-edit";
+import { ChoiceEditor, TaskEditor } from "@/features/project-edit";
 import {
   Accordion,
   AccordionContent,
@@ -145,14 +145,25 @@ function TaskList({
 function ProjectTasks({
   id,
   focusedTaskId,
+  attachTaskId,
+  editTaskId,
 }: {
   id: string;
   focusedTaskId?: string;
+  attachTaskId?: string;
+  editTaskId?: string;
 }) {
   const query = useProject(id);
   const write = useProjectWrite();
   const { data: account } = useAccount();
+  const [dismissedAttach, setDismissedAttach] = useState<string>();
   const [editor, setEditor] = useState<ProjectTask | "new">();
+  const [dismissedEdit, setDismissedEdit] = useState<string>();
+  const editing =
+    editor ??
+    (editTaskId && dismissedEdit !== editTaskId
+      ? query.data?.tasks.find(({ id }) => id === editTaskId)
+      : undefined);
   const [area, setArea] = useState("");
   const [status, setStatus] = useState("");
   const [assignee, setAssignee] = useState("all");
@@ -404,14 +415,28 @@ function ProjectTasks({
           </AccordionItem>
         </Accordion>
       )}
-      {editor && (
+      {attachTaskId &&
+        dismissedAttach !== attachTaskId &&
+        choices &&
+        tasks.some(({ id }) => id === attachTaskId) && (
+          <ChoiceEditor
+            data={query.data}
+            initialTaskId={attachTaskId}
+            onClose={() => setDismissedAttach(attachTaskId)}
+          />
+        )}
+      {editing && (
         <TaskEditor
           projectId={id}
           areas={areas}
           members={members}
-          choices={choices}
-          task={editor === "new" ? undefined : editor}
-          onClose={() => setEditor(undefined)}
+          choices={query.data.decisions}
+          choicesEnabled={Boolean(choices)}
+          task={editing === "new" ? undefined : editing}
+          onClose={() => {
+            setDismissedEdit(editTaskId);
+            setEditor(undefined);
+          }}
         />
       )}
     </PageLayout>

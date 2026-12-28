@@ -6,7 +6,7 @@ begin;
 do $$
 declare
  actor uuid:=gen_random_uuid(); household uuid:=gen_random_uuid(); project uuid; choice uuid; list_id uuid;
- candidate uuid; photo uuid; retry uuid; task uuid; revision timestamptz; n integer; added uuid; roster uuid; other_roster uuid; person uuid; tag uuid:=gen_random_uuid(); result jsonb;
+ candidate uuid; photo uuid; retry uuid; task uuid; revision timestamptz; n integer; added uuid; roster uuid; other_roster uuid; person uuid; tag uuid:=gen_random_uuid(); result jsonb; original_choice jsonb; original_task jsonb;
  item jsonb:='{"title":"차","status":"candidate","price":1000,"links":[],"values":{},"tags":[],"done_tags":[],"memo":""}';
 begin
  insert into auth.users(id) values(actor);
@@ -17,8 +17,10 @@ begin
  perform set_config('request.jwt.claim.sub',actor::text,true);
  project:=public.write_project(jsonb_build_object('action','save_project','choicesContract',true,'item',
    '{"title":"프로젝트","description":"","status":"active","modules":["decisions"]}'::jsonb));
- choice:=public.write_project_choice(jsonb_build_object('action','save_choice','projectId',project,'quantity',null,
-   'item',jsonb_build_object('question','고르기','area_id',null,'task_id',null,'due_on',null)));
+  task:=public.write_project(jsonb_build_object('action','save_task','projectId',project,'item',
+    '{"title":"고르기","area_id":null,"assignee_kind":"unassigned","assignee_id":null,"status":"todo","starts_on":null,"due_on":null,"depends_note":"","memo":""}'::jsonb));
+ choice:=public.write_project_choice(jsonb_build_object('action','save_choice','projectUnifyContract',true,'projectId',project,'quantity',null,
+   'item',jsonb_build_object('question','고르기','area_id',null,'task_id',task,'due_on',null)));
  select candidate_list_id into list_id from public.project_decisions where id=choice;
  candidate:=public.write_project_choice(jsonb_build_object('action','save_list_item','projectId',project,'listId',list_id,'item',item));
  begin
@@ -34,8 +36,6 @@ begin
  photo:=public.write_project_choice(jsonb_build_object('action','reserve_list_photo','projectId',project,'listId',list_id,'id',candidate,'uploadId',actor));
  retry:=public.write_project_choice(jsonb_build_object('action','reserve_list_photo','projectId',project,'listId',list_id,'id',candidate,'uploadId',actor));
  if retry<>photo or photo=actor then raise exception 'test_failed_photo_idempotency'; end if;
- task:=public.write_project_choice(jsonb_build_object('action','save_task','projectId',project,'choiceId',choice,'item',
-   '{"title":"할 일","area_id":null,"assignee_kind":"unassigned","assignee_id":null,"status":"todo","starts_on":null,"due_on":null,"depends_note":"","memo":""}'::jsonb));
  if (select task_id from public.project_decisions where id=choice)<>task then raise exception 'test_failed_atomic_task_link'; end if;
  update public.project_photos set is_ready=true where id=photo;
  for n in 1..9 loop
@@ -76,7 +76,7 @@ begin
  update public.projects set modules=array['decisions','lists'] where id=project;
  roster:=public.write_project_list(jsonb_build_object('action','save_list','projectId',project,'item',
    jsonb_build_object('name','가족','kind','people','columns','[]'::jsonb,'tags',jsonb_build_array(jsonb_build_object('key',tag,'label','답례품')),'quantity_list_id',null,'quantity_tag_key',null)));
- perform public.write_project_choice(jsonb_build_object('action','save_choice','projectId',project,'id',choice,
+ perform public.write_project_choice(jsonb_build_object('action','save_choice','projectUnifyContract',true,'projectId',project,'id',choice,
    'quantity',jsonb_build_object('listId',roster,'tagKey',tag),
    'item',jsonb_build_object('question','답례품','due_on',null,'task_id',task,'area_id',null)));
  perform public.write_project_choice(jsonb_build_object('action','set_candidate_status','projectId',project,'listId',list_id,'id',candidate,'status','selected'));
@@ -84,7 +84,7 @@ begin
    'item',jsonb_build_object('title','받을 사람','status',null,'price',null,'links','[]'::jsonb,'values','{}'::jsonb,'tags',jsonb_build_array(tag),'done_tags','[]'::jsonb,'memo','')));
  perform public.write_project_choice(jsonb_build_object('action','set_candidate_recipient','projectId',project,'listId',list_id,'id',candidate,'personId',person,'assigned',true));
  other_roster:=public.write_project_choice(jsonb_build_object('action','save_list','projectId',project,'item',jsonb_build_object('name','다른 명단','kind','people','columns','[]'::jsonb,'tags',jsonb_build_array(jsonb_build_object('key',tag,'label','답례품')))));
- perform public.write_project_choice(jsonb_build_object('action','save_choice','projectId',project,'id',choice,'quantity',jsonb_build_object('listId',other_roster,'tagKey',tag),
+ perform public.write_project_choice(jsonb_build_object('action','save_choice','projectUnifyContract',true,'projectId',project,'id',choice,'quantity',jsonb_build_object('listId',other_roster,'tagKey',tag),
    'item',jsonb_build_object('question','답례품','task_id',task,'area_id',null,'due_on',null)));
  if exists(select from public.project_candidate_recipients r where r.candidate_id=candidate) then raise exception 'test_failed_source_switch_assignment'; end if;
  roster:=other_roster;
@@ -95,10 +95,10 @@ begin
    raise exception 'test_failed_decided_recipients';
  exception when raise_exception then if sqlerrm<>'invalid_project' then raise; end if; end;
  perform public.write_project_choice(jsonb_build_object('action','reopen_choice','projectId',project,'id',choice,'expectedDecisionAt',revision));
- perform public.write_project_choice(jsonb_build_object('action','save_choice','projectId',project,'id',choice,'quantity',null,
+ perform public.write_project_choice(jsonb_build_object('action','save_choice','projectUnifyContract',true,'projectId',project,'id',choice,'quantity',null,
    'item',jsonb_build_object('question','일반','due_on',null,'task_id',task,'area_id',null)));
  if (select status from public.project_list_items where id=candidate)<>'candidate' then raise exception 'test_failed_quantity_reset'; end if;
- perform public.write_project_choice(jsonb_build_object('action','save_choice','projectId',project,'id',choice,
+ perform public.write_project_choice(jsonb_build_object('action','save_choice','projectUnifyContract',true,'projectId',project,'id',choice,
    'quantity',jsonb_build_object('listId',roster,'tagKey',tag),'item',jsonb_build_object('question','답례품','task_id',task,'area_id',null,'due_on',null)));
  perform public.write_project_choice(jsonb_build_object('action','set_candidate_status','projectId',project,'listId',list_id,'id',candidate,'status','selected'));
  perform public.write_project_choice(jsonb_build_object('action','finish_choice','projectId',project,'id',choice,'candidateId',null));
@@ -112,8 +112,14 @@ begin
    raise exception 'test_failed_outsider';
  exception when raise_exception then if sqlerrm not in ('family_required','project_not_found') then raise; end if; end;
  perform set_config('request.jwt.claim.sub',actor::text,true);
+ select to_jsonb(d) into strict original_choice from public.project_decisions d where d.id=choice;
+ select to_jsonb(t) into strict original_task from public.project_tasks t where t.id=task;
+ perform private.convert_project_choices(project,household);
  perform public.write_project_choice(jsonb_build_object('action','delete_choice','projectId',project,'id',choice));
  if exists(select from public.project_decisions where id=choice) or exists(select from public.project_lists where id=list_id)
    or exists(select from public.project_list_items where id=candidate) then raise exception 'test_failed_choice_delete'; end if;
+ if not exists(select from private.project_choice_conversion c where c.choice_id=choice
+   and c.task_id=task and c.old_choice=original_choice and c.old_task=original_task)
+ then raise exception 'test_failed_conversion_history_deleted'; end if;
 end $$;
 rollback;

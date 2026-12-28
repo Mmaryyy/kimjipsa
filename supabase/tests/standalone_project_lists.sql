@@ -3,7 +3,7 @@ begin;
 do $$
 declare
  actor uuid:=gen_random_uuid(); outsider uuid:=gen_random_uuid(); family uuid:=gen_random_uuid(); other_family uuid:=gen_random_uuid();
- project uuid; independent uuid; choice uuid; linked uuid; candidate uuid; photo uuid; result jsonb;
+ project uuid; independent uuid; choice uuid; linked uuid; candidate uuid; task uuid; photo uuid; result jsonb;
  first_column uuid:=gen_random_uuid(); second_column uuid:=gen_random_uuid();
 begin
  insert into auth.users(id) values(actor),(outsider);
@@ -20,8 +20,10 @@ begin
    ||jsonb_build_object('columns',jsonb_build_array(
      jsonb_build_object('key',first_column,'label','참고','type','text','options','[]'::jsonb),
      jsonb_build_object('key',second_column,'label','참고','type','text','options','[]'::jsonb)))));
- choice:=public.write_project_choice(jsonb_build_object('action','save_choice','projectId',project,'item',
-   '{"question":"고르기","area_id":null,"task_id":null,"due_on":null}'::jsonb));
+  task:=public.write_project(jsonb_build_object('action','save_task','projectId',project,'item',
+    '{"title":"고르기","area_id":null,"assignee_kind":"unassigned","assignee_id":null,"status":"todo","starts_on":null,"due_on":null,"depends_note":"","memo":""}'::jsonb));
+ choice:=public.write_project_choice(jsonb_build_object('action','save_choice','projectUnifyContract',true,'projectId',project,'item',
+   jsonb_build_object('task_id',task)));
  select candidate_list_id into linked from public.project_decisions where id=choice;
  if not exists(select from public.read_project_list_links(project) where list_id=independent and choice_id is null)
  or not exists(select from public.read_project_list_links(project) where list_id=linked and choice_id=choice)

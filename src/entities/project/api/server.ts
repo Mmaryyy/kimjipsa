@@ -64,6 +64,7 @@ import {
 } from "./type";
 
 export const projectWriteErrors = {
+  project_task_has_choice: [409, "후보가 연결된 할 일은 삭제할 수 없어요."],
   unauthorized: [401, "로그인이 필요해요."],
   family_required: [403, "가정에 먼저 참여해 주세요."],
   choices_reload_required: [409, "화면을 새로고침한 뒤 다시 시도해 주세요."],
@@ -610,7 +611,9 @@ export async function writeProject(
       raw &&
       typeof raw === "object" &&
       "choicesContract" in raw &&
-      raw.choicesContract === true
+      raw.choicesContract === true &&
+      "projectUnifyContract" in raw &&
+      raw.projectUnifyContract === true
     )
   )
     throw new ApiError(
@@ -633,7 +636,13 @@ export async function writeProject(
     command.action === "set_decision_opinion_reaction";
   const { data, error } = await client.rpc(
     opinionCommand ? "write_project_decision_opinion" : rpc,
-    { payload: { ...command, choicesContract: true } },
+    {
+      payload: {
+        ...command,
+        choicesContract: true,
+        projectUnifyContract: true,
+      },
+    },
   );
   if (error?.message === "project_columns_in_use" && error.details) {
     throw new ApiError(
