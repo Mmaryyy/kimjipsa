@@ -12,6 +12,9 @@ export const onRequestError: typeof captureRequestError = (
   context,
 ) => {
   const path = request.path.split("?", 1)[0];
-  if (path === "/api/mcp" || path?.startsWith("/api/mcp/")) return;
+  if (
+    /^\/(?:api\/mcp(?:-oauth)?|mcp-connect|auth\/callback)(?:\/|$)/.test(path)
+  )
+    return;
   return captureRequestError(error, request, context);
 };

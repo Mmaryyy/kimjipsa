@@ -1,0 +1,199 @@
+import { Readable } from "node:stream";
+import type { NextApiRequest, NextApiResponse } from "next";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mcpOAuthHandler } from "./handler";
+import { oauthMcp } from "./resource";
+
+const { find, interactionDetails, requestAllowed, readPage, database, revoke } =
+  vi.hoisted(() => ({
+    find: vi.fn(),
+    interactionDetails: vi.fn(),
+    requestAllowed: vi.fn(),
+    readPage: vi.fn(),
+    database: vi.fn(),
+    revoke: vi.fn(),
+  }));
+const origin = "https://mcp.example.invalid";
+const resource = origin + "/api/mcp";
+const actor = "fixture-actor";
+
+vi.mock("server-only", () => ({}));
+vi.mock("./provider", () => ({
+  oauthProvider: () => ({ AccessToken: { find }, interactionDetails }),
+  resourceUrl: () => resource,
+}));
+vi.mock("./rate-limit", () => ({
+  requestAllowed,
+  ipBucket: () => "fixture-ip",
+}));
+vi.mock("./store", () => ({
+  oauthEnabled: () => true,
+  oauthOrigin: () => origin,
+  oauthMount: "/api/mcp-oauth",
+  oauthIssuerPath: "/.well-known/oauth-authorization-server/api/mcp-oauth",
+  interactionPath: "/api/mcp-oauth/interaction",
+  resourceMetadataPath: "/.well-known/oauth-protected-resource/api/mcp",
+  readScope: "kimjipsa:read",
+  oauthUsers: () => [actor],
+  database: () => database,
+  readPage,
+  atomic: (run: () => Promise<unknown>) => run(),
+  OAuthAdapter: class {
+    revokeByGrantId = revoke;
+  },
+}));
+vi.mock("@supabase/ssr", () => ({
+  createServerClient: () => ({
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({ data: { family_id: "fixture-family" } }),
+        }),
+      }),
+    }),
+  }),
+}));
+vi.mock("@/entities/user/index.auth", () => ({
+  authenticateAccountClient: async (client: unknown) => ({
+    client,
+    user: { id: actor },
+  }),
+}));
+vi.mock("@/shared/config", () => ({
+  getSupabaseConfig: () => ({ url: origin, key: "fixture" }),
+}));
+vi.mock("../mcp-read", () => ({ readMcpTransport: vi.fn() }));
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  requestAllowed.mockResolvedValue(true);
+  database.mockResolvedValue([{ user_id: actor }]);
+  readPage.mockResolvedValue({ status: "ok" });
+  find.mockResolvedValue({
+    accountId: actor,
+    grantId: "fixture-grant",
+    aud: resource,
+    scopes: new Set(["kimjipsa:read"]),
+  });
+});
+
+describe("MCP OAuth resource", () => {
+  const headers = {
+    Authorization: "Bearer fixture-token-not-a-real-credential",
+  };
+
+  it("challenges a request without a token", async () => {
+    const response = await oauthMcp(new Request(resource));
+    expect(response.status).toBe(401);
+    expect(response.headers.get("www-authenticate")).toContain(
+      "resource_metadata=",
+    );
+    expect(find).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { aud: "https://other.example.invalid/api/mcp" },
+    { scopes: new Set() },
+    { accountId: "outsider" },
+  ])("rejects an unauthorized token (%o)", async (override) => {
+    find.mockResolvedValueOnce({
+      ...(await find.getMockImplementation()?.()),
+      ...override,
+    });
+    expect((await oauthMcp(new Request(resource, { headers }))).status).toBe(
+      401,
+    );
+    expect(readPage).not.toHaveBeenCalled();
+  });
+
+  it("rejects a revoked grant even while its access token exists", async () => {
+    readPage.mockResolvedValueOnce({ status: "denied" });
+    expect((await oauthMcp(new Request(resource, { headers }))).status).toBe(
+      401,
+    );
+    expect(readPage).toHaveBeenCalledWith("todos", "fixture-grant", actor, 0);
+  });
+
+  it("limits Bearer lookups before reading the token", async () => {
+    requestAllowed.mockResolvedValueOnce(false);
+    expect((await oauthMcp(new Request(resource, { headers }))).status).toBe(
+      429,
+    );
+    expect(find).not.toHaveBeenCalled();
+  });
+});
+
+function apiRequest(
+  path: string,
+  method: "GET" | "POST",
+  source?: string,
+  body = "{}",
+) {
+  return Object.assign(Readable.from([body]), {
+    url: "/api/mcp-oauth/" + path,
+    method,
+    cookies: {},
+    headers: {
+      accept: "application/json",
+      "content-length": String(Buffer.byteLength(body)),
+      "content-type": "application/json",
+      origin: source,
+    },
+  }) as unknown as NextApiRequest;
+}
+
+function apiResponse() {
+  const res = {
+    setHeader: vi.fn().mockReturnThis(),
+    status: vi.fn().mockReturnThis(),
+    end: vi.fn(),
+    json: vi.fn(),
+  };
+  return { res, response: res as unknown as NextApiResponse };
+}
+
+describe("MCP OAuth interaction and revocation", () => {
+  it("rejects a different OAuth session user", async () => {
+    interactionDetails.mockResolvedValueOnce({
+      session: { accountId: "another-user" },
+    });
+    const { res, response } = apiResponse();
+    await mcpOAuthHandler(apiRequest("interaction", "GET"), response);
+    expect(res.status).toHaveBeenCalledWith(403);
+  });
+
+  it.each([undefined, "https://other.example.invalid"])(
+    "rejects POST Origin %s",
+    async (source) => {
+      const { res, response } = apiResponse();
+      await mcpOAuthHandler(
+        apiRequest("interaction", "POST", source),
+        response,
+      );
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(interactionDetails).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not revoke another user's connection", async () => {
+    database
+      .mockResolvedValueOnce([{ user_id: actor }])
+      .mockImplementationOnce(
+        (query: TemplateStringsArray, grant: string, owner: string) => {
+          expect(query.join("?")).toContain(
+            "where id = ? and user_id = ? and revoked_at is null",
+          );
+          expect(grant).toBe("foreign-grant");
+          expect(owner).toBe(actor);
+          return [];
+        },
+      );
+    const { res, response } = apiResponse();
+    await mcpOAuthHandler(
+      apiRequest("connections", "POST", origin, '{"grant":"foreign-grant"}'),
+      response,
+    );
+    expect(res.status).toHaveBeenCalledWith(204);
+    expect(revoke).not.toHaveBeenCalled();
+  });
+});

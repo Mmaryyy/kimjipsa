@@ -3,7 +3,10 @@ import { homeSettingsSchema } from "../model/home-settings.schema";
 import "server-only";
 import { currentTermsVersion } from "@/shared/config";
 import { profileSchema } from "../model/profile.schema";
-import type { User } from "@supabase/supabase-js";
+import {
+  assertIdentityPolicy,
+  authenticateAccountClient,
+} from "./authenticate";
 import { z } from "zod";
 import { ApiError } from "@/shared/api";
 import { amountFormats } from "@/shared/lib";
@@ -35,19 +38,6 @@ function throwDatabaseError(error: { message: string } | null) {
   throwSharedDatabaseError(error, databaseErrors);
 }
 
-function assertIdentityPolicy(user: User) {
-  if (
-    user.identities?.length !== 1 ||
-    !z.enum(providers).safeParse(user.identities[0].provider).success ||
-    (user.identities[0].provider === "kakao" && Boolean(user.email))
-  ) {
-    throw new ApiError(
-      "identity_policy_violation",
-      "다른 로그인 수단으로 시도하거나 서비스 운영자에게 문의해 주세요",
-      409,
-    );
-  }
-}
 async function mockAccount(): Promise<Account | null> {
   const context = await mockContext();
   if (!context) return null;
@@ -105,29 +95,12 @@ async function mockAccount(): Promise<Account | null> {
 }
 export async function authenticatedClient({ allowUnconsented = false } = {}) {
   const client = await createServerSupabaseClient<FamilyRole, LoginProvider>();
-  const {
-    data: { user },
-    error,
-  } = await client.auth.getUser();
-  if (error || !user)
-    throw new ApiError("unauthorized", "로그인이 필요해요.", 401);
-  assertIdentityPolicy(user);
-  if (!allowUnconsented) {
-    const { data, error } = await client
-      .from("users")
-      .select("terms_version")
-      .eq("id", user.id)
-      .maybeSingle();
-    throwDatabaseError(error);
-    if (data?.terms_version !== currentTermsVersion)
-      throw new ApiError(
-        "consent_required",
-        "변경된 약관에 동의해 주세요.",
-        403,
-      );
-  }
-  return { client, user };
+  return authenticateAccountClient(client, {
+    allowUnconsented,
+    onDatabaseError: throwDatabaseError,
+  });
 }
+
 export async function getAccount(): Promise<Account> {
   const mock = await mockAccount();
   if (mock) return mock;

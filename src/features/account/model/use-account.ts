@@ -58,9 +58,10 @@ export function useAccount() {
     },
   });
 }
-export function useSignIn(inviteToken?: string | null) {
+export function useSignIn(inviteToken?: string | null, mcpConnect = false) {
   const mutation = useMutation({
-    mutationFn: (provider: LoginProvider) => signIn(provider, inviteToken),
+    mutationFn: (provider: LoginProvider) =>
+      signIn(provider, inviteToken, mcpConnect),
   });
   const onKakao = useCallback(() => mutation.mutate("kakao"), [mutation]);
   const onGoogle = useCallback(() => mutation.mutate("google"), [mutation]);

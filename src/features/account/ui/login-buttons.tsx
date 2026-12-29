@@ -5,9 +5,18 @@ import { Banner, Button, Text } from "@/shared/ui";
 import { useKakaoBrowser, useSignIn } from "../model/use-account";
 import { loginButtonStyles } from "./login-buttons.variants";
 
-export function LoginButtons({ inviteToken }: { inviteToken?: string | null }) {
+export function LoginButtons({
+  inviteToken,
+  mcpConnect,
+}: {
+  inviteToken?: string | null;
+  mcpConnect?: boolean;
+}) {
   const isKakaoBrowser = useKakaoBrowser();
-  const { pending, error, onKakao, onGoogle } = useSignIn(inviteToken);
+  const { pending, error, onKakao, onGoogle } = useSignIn(
+    inviteToken,
+    mcpConnect,
+  );
   return (
     <div className="flex flex-1 flex-col gap-3" aria-busy={pending}>
       {isKakaoBrowser && (

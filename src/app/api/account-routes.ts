@@ -74,7 +74,12 @@ export async function authCallbackGET(request: Request) {
       if (!error) {
         if (!(await isServerMockDataEnabled()))
           await authenticatedClient({ allowUnconsented: true });
-        destination = token ? invitePath(token) : onboardingPath();
+        destination = token
+          ? invitePath(token)
+          : process.env.MCP_OAUTH_ENABLED === "true" &&
+              url.searchParams.get("mcp") === "1"
+            ? "/mcp-connect"
+            : onboardingPath();
       }
     } catch (error) {
       if (

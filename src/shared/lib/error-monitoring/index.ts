@@ -148,8 +148,19 @@ export function initializeErrorMonitoring(dsn: string | undefined) {
     beforeSendLog: () => null,
     beforeSendMetric: () => null,
     beforeSend: (event) => {
-      const route = sanitizeErrorRoute(event.request?.url);
-      if (route === "/api/mcp" || route?.startsWith("/api/mcp/")) return null;
+      const url = event.request?.url;
+      if (url) {
+        try {
+          if (
+            /^\/(?:api\/mcp(?:-oauth)?|mcp-connect|auth\/callback)(?:\/|$)/.test(
+              new URL(url, "https://localhost").pathname,
+            )
+          )
+            return null;
+        } catch {
+          return null;
+        }
+      }
       return sanitizeErrorEvent(event);
     },
   });

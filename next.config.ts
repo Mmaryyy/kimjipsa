@@ -3,6 +3,26 @@ import { withSentryConfig } from "@sentry/nextjs/config";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  async rewrites() {
+    return [
+      {
+        source: "/.well-known/oauth-authorization-server/api/mcp-oauth",
+        destination: "/api/mcp-oauth/.well-known/oauth-authorization-server",
+      },
+    ];
+  },
+  async headers() {
+    return [
+      {
+        source: "/mcp-connect",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Cache-Control", value: "private, no-store" },
+        ],
+      },
+    ];
+  },
   outputFileTracingIncludes: {
     "/*": ["./src/app/styles/tokens.css"],
   },

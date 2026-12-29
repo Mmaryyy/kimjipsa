@@ -81,90 +81,103 @@ export async function mcpRead(
     if (accessStatus === "limited") return failure(429);
     if (accessStatus !== "ok") return failure(404);
 
-    const handler = createMcpHandler(
-      () => {
-        const server = new McpServer({ name: "kimjipsa", version: "1.0.0" });
-        for (const tool of tools) {
-          const output = z.object({
-            items: z.array(tool.item).max(50),
-            nextCursor: z.uuid().nullable(),
-          });
-          server.registerTool(
-            tool.name,
-            {
-              description: tool.description,
-              inputSchema: pageInput,
-              annotations: { readOnlyHint: true, openWorldHint: false },
-            },
-            async ({ limit, cursor }) => {
-              try {
-                const result = await client
-                  .rpc(tool.rpc, {
-                    secret: secret.data,
-                    page_size: limit,
-                    after_id: cursor,
-                  })
-                  .abortSignal(AbortSignal.timeout(5_000));
-                if (!result.error) {
-                  const { status } = statusSchema.parse(result.data);
-                  if (status === "ok") {
-                    const page = output.parse(result.data);
-                    return {
-                      structuredContent: page,
-                      content: [{ type: "text", text: JSON.stringify(page) }],
-                    };
-                  }
-                  if (status === "limited") {
-                    return {
-                      isError: true,
-                      content: [
-                        { type: "text", text: "잠시 뒤 다시 조회해 주세요." },
-                      ],
-                    };
-                  }
-                }
-              } catch {
-                // Provider and validation errors can carry request data.
-              }
-              return {
-                isError: true,
-                content: [{ type: "text", text: "조회할 수 없어요." }],
-              };
-            },
-          );
-        }
-        return server;
-      },
-      { logger: {}, maxRequestBodySize: 8_192, maxSubscriptions: 0 },
-    );
-
-    const headers = new Headers();
-    for (const name of transportHeaders) {
-      const value = request.headers.get(name);
-      if (value !== null) headers.set(name, value);
-    }
-    // The protocol library receives no secret path or request credentials.
-    const transportOptions: RequestInit & { duplex: "half" } = {
-      method: request.method,
-      headers,
-      body: request.body,
-      signal: request.signal,
-      duplex: "half",
-    };
-    const transportRequest = new Request(
-      new URL("/api/mcp", url.origin),
-      transportOptions,
-    );
-    const response = await handler.fetch(transportRequest);
-    const outgoing = new Headers(response.headers);
-    for (const [name, value] of Object.entries(responseHeaders)) {
-      outgoing.set(name, value);
-    }
-    return new Response(response.body, {
-      status: response.status,
-      headers: outgoing,
+    return await readMcpTransport(request, async (rpc, limit, cursor) => {
+      const result = await client
+        .rpc(rpc, {
+          secret: secret.data,
+          page_size: limit,
+          after_id: cursor,
+        })
+        .abortSignal(AbortSignal.timeout(5_000));
+      return result.error ? null : result.data;
     });
   } catch {
     return failure(503);
   }
+}
+
+export async function readMcpTransport(
+  request: Request,
+  read: (
+    rpc: (typeof tools)[number]["rpc"],
+    limit: number,
+    cursor?: string,
+  ) => Promise<unknown>,
+) {
+  const url = new URL(request.url);
+  const handler = createMcpHandler(
+    () => {
+      const server = new McpServer({ name: "kimjipsa", version: "1.0.0" });
+      for (const tool of tools) {
+        const output = z.object({
+          items: z.array(tool.item).max(50),
+          nextCursor: z.uuid().nullable(),
+        });
+        server.registerTool(
+          tool.name,
+          {
+            description: tool.description,
+            inputSchema: pageInput,
+            annotations: { readOnlyHint: true, openWorldHint: false },
+          },
+          async ({ limit, cursor }) => {
+            try {
+              const result = await read(tool.rpc, limit, cursor);
+              const { status } = statusSchema.parse(result);
+              if (status === "ok") {
+                const page = output.parse(result);
+                return {
+                  structuredContent: page,
+                  content: [{ type: "text", text: JSON.stringify(page) }],
+                };
+              }
+              if (status === "limited") {
+                return {
+                  isError: true,
+                  content: [
+                    { type: "text", text: "잠시 뒤 다시 조회해 주세요." },
+                  ],
+                };
+              }
+            } catch {
+              // Provider and validation errors can carry request data.
+            }
+            return {
+              isError: true,
+              content: [{ type: "text", text: "조회할 수 없어요." }],
+            };
+          },
+        );
+      }
+      return server;
+    },
+    { logger: {}, maxRequestBodySize: 8_192, maxSubscriptions: 0 },
+  );
+
+  const headers = new Headers();
+  for (const name of transportHeaders) {
+    const value = request.headers.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  // The protocol library receives no secret path or request credentials.
+  const transportOptions: RequestInit & { duplex: "half" } = {
+    method: request.method,
+    headers,
+    body: request.body,
+    signal: request.signal,
+    duplex: "half",
+  };
+  const transportRequest = new Request(
+    new URL("/api/mcp", url.origin),
+    transportOptions,
+  );
+  const response = await handler.fetch(transportRequest);
+  const outgoing = new Headers(response.headers);
+  for (const [name, value] of Object.entries(responseHeaders)) {
+    outgoing.set(name, value);
+  }
+  return new Response(response.body, {
+    status: response.status,
+    headers: outgoing,
+  });
 }

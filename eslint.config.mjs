@@ -35,6 +35,11 @@ export default defineConfig([
     settings: {
       "boundaries/root-path": fileURLToPath(new URL(".", import.meta.url)),
       "boundaries/elements": [
+        {
+          type: "routes",
+          pattern: "app/.well-known/oauth-protected-resource/api/mcp",
+          partialMatch: false,
+        },
         { type: "routes", pattern: "app", partialMatch: false },
         { type: "app", pattern: "src/app", partialMatch: false },
         // 여러 라우트가 있는 도메인에서는
@@ -100,6 +105,15 @@ export default defineConfig([
               allow: {
                 to: element("entities", {
                   fileInternalPath: "index.server.ts",
+                }),
+              },
+            },
+            {
+              from: element("app"),
+              allow: {
+                to: element("entities", {
+                  slice: "user",
+                  fileInternalPath: "index.auth.ts",
                 }),
               },
             },

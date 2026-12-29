@@ -21,7 +21,11 @@ import { cn } from "@/shared/lib";
 import { useSignOut } from "@/features/account";
 import { viewportPath } from "@/shared/config";
 
-const AppearanceSettingsPage = () => {
+const AppearanceSettingsPage = ({
+  mcpEnabled = false,
+}: {
+  mcpEnabled?: boolean;
+}) => {
   const { onSignOut, pending, error } = useSignOut();
 
   return (
@@ -53,6 +57,7 @@ const AppearanceSettingsPage = () => {
         <AccountSettings section="members" />
         <HouseholdSettings />
         <AiSettings />
+        {mcpEnabled && <Link href="/settings/mcp">MCP 연결 방법</Link>}
         <section
           data-od-id="set-account"
           aria-labelledby="account-settings-title"

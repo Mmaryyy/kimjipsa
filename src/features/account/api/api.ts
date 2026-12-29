@@ -85,6 +85,7 @@ export async function withdrawAccount() {
 export async function signIn(
   provider: LoginProvider,
   inviteToken?: string | null,
+  mcpConnect = false,
 ) {
   if (isMockDataEnabled()) {
     document.cookie = `${mockStageCookie}=profile; Path=/; SameSite=Lax`;
@@ -94,6 +95,7 @@ export async function signIn(
   const client = createBrowserSupabaseClient();
   const callback = new URL(accountRoutes.callback, window.location.origin);
   if (inviteToken) callback.searchParams.set("invite", inviteToken);
+  else if (mcpConnect) callback.searchParams.set("mcp", "1");
   const { error } = await client.auth.signInWithOAuth({
     provider,
     options: {
