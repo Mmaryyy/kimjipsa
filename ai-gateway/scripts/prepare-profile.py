@@ -16,8 +16,8 @@ def write_changed(path, text):
 
 
 def prepare(profile: Path, port: int, isolated=False):
-    expected = "kimjipsa-private" if isolated else "kimjipsa"
-    if profile.name != expected or profile.parent.name != "profiles":
+    expected = {"kimjipsa-private", "kimjipsa-briefing"} if isolated else {"kimjipsa"}
+    if profile.name not in expected or profile.parent.name != "profiles":
         raise ValueError("invalid_family_profile")
     marker = profile / (".kimjipsa-managed-private" if isolated else ".kimjipsa-managed")
     if isolated and not profile.exists():

@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
@@ -18,6 +19,7 @@ import {
   runtimeConfigSchema,
   type AgentContext,
 } from "./hermes.mts";
+import { validateBriefingDraft } from "./briefing-validation.mts";
 import { CloudError, readCloudResponse } from "./cloud-response.mts";
 import { searchWeb } from "./search.mts";
 import { withSnapshotChecks } from "./actions.mts";
@@ -31,6 +33,46 @@ const jobSchema = z.object({
   kind: z.enum(["chat", "summary"]),
   hermesRunId: z.string().nullable(),
 });
+const briefingCopySchema = z.strictObject({
+  push: z.string().max(108),
+  opening: z.string().max(1200),
+  pushFacts: z.array(z.number().int().positive()).max(15),
+  openingFacts: z.array(z.number().int().positive()).max(15),
+});
+const briefingJobSchema = z
+  .object({
+    id: z.string().regex(/^\d+$/),
+    lease: z.uuid(),
+    due: z.iso.datetime({ offset: true }),
+    model: z.strictObject({
+      sample: z
+        .array(
+          z.strictObject({
+            area: z.enum(["event", "todo", "due", "cart", "stock"]),
+            count: z.number().int().nonnegative(),
+            items: z
+              .array(
+                z.strictObject({
+                  area: z.enum(["event", "todo", "due", "cart", "stock"]),
+                  title: z.string(),
+                  start: z.number().nullable().optional(),
+                  end: z.number().nullable().optional(),
+                  lowStock: z.boolean().optional(),
+                }),
+              )
+              .max(3),
+          }),
+        )
+        .length(5),
+      limit: z.union([z.literal(38), z.literal(54), z.literal(48)]),
+      required: z.strictObject({
+        push: z.array(z.number().int().positive()),
+        opening: z.array(z.number().int().positive()),
+      }),
+    }),
+  })
+  .nullable();
+
 const shutdown = new AbortController();
 let state = "starting";
 let activeJob: string | null = null;
@@ -44,6 +86,10 @@ const log = (
 ) =>
   process.stdout.write(
     `${JSON.stringify({ at: new Date().toISOString(), event, jobId: activeJob, code, ...diagnostic })}\n`,
+  );
+const logBriefing = (event: string, code: string) =>
+  process.stdout.write(
+    `${JSON.stringify({ at: new Date().toISOString(), event, code })}\n`,
   );
 const server = createServer((request, response) => {
   if (request.url === "/hermes/read") {
@@ -124,6 +170,16 @@ async function runConnected(config: GatewayConfig) {
     throw new Error("worker_auth_failed");
   const workerId = authenticated.data.user.id;
   const hermes = new HermesRuntime(config);
+  const briefingRuntime = new HermesRuntime(
+    {
+      ...config,
+      hermesProfile: join(dirname(config.hermesProfile), "kimjipsa-briefing"),
+      hermesPort: config.hermesPort + 4,
+    },
+    true,
+  );
+  let briefingTask: Promise<void> | undefined;
+  let briefingRun: AbortController | undefined;
   let processing = false;
   let rerun = false;
   const rpc = (operation: string, input: Json = {}) =>
@@ -156,6 +212,60 @@ async function runConnected(config: GatewayConfig) {
   const readHousehold: HouseholdReader = (input) =>
     cloud("/api/agent/read", input);
   householdReader = readHousehold;
+  async function writeBriefing() {
+    if (activeJob || shutdown.signal.aborted) return false;
+    const { data, error } = await client.rpc("morning_briefing_command", {
+      operation: "claim",
+    });
+    if (error && ["PGRST202", "42883"].includes(error.code)) return false;
+    if (error) throw new Error("cloud_unavailable");
+    const job = briefingJobSchema.parse(data);
+    if (!job) return false;
+    const count = job.model.sample.reduce((sum, area) => sum + area.count, 0);
+    if (job.model.limit !== (count === 0 ? 38 : count <= 5 ? 54 : 48)) {
+      logBriefing("briefing_rejected", "invalid_budget");
+      return true;
+    }
+    try {
+      const remaining = Date.parse(job.due) - Date.now();
+      if (remaining <= 0 || activeJob) return true;
+      briefingRun = new AbortController();
+      const signal = AbortSignal.any([
+        shutdown.signal,
+        briefingRun.signal,
+        AbortSignal.timeout(Math.min(remaining, 30000)),
+      ]);
+      const parsed = briefingCopySchema.safeParse(
+        await briefingRuntime.writeMorningBriefing(job.id, job.model, signal),
+      );
+      signal.throwIfAborted();
+      if (!parsed.success) {
+        logBriefing("briefing_rejected", "shape");
+        return true;
+      }
+      const reason = validateBriefingDraft(job.model, parsed.data);
+      if (reason && reason !== "unverified_title") {
+        logBriefing("briefing_rejected", reason);
+        return true;
+      }
+      if (reason) logBriefing("briefing_unverified", reason);
+      const completed = await client.rpc("morning_briefing_command", {
+        operation: "complete",
+        input: { id: job.id, lease: job.lease, result: parsed.data },
+      });
+      if (completed.error || completed.data !== true)
+        logBriefing("briefing_rejected", "storage_or_deadline");
+    } catch {
+      log(
+        "briefing_rejected",
+        briefingRun?.signal.aborted ? "chat_preempted" : "model_or_deadline",
+      );
+    } finally {
+      briefingRun = undefined;
+      await briefingRuntime.finish();
+    }
+    return true;
+  }
   async function drain() {
     if (processing) {
       rerun = true;
@@ -215,6 +325,7 @@ async function runConnected(config: GatewayConfig) {
         }
         const job = jobSchema.parse(raw);
         activeJob = job.id;
+        briefingRun?.abort();
         state = "running";
         log("job_started");
         const controller = new AbortController();
@@ -425,11 +536,34 @@ async function runConnected(config: GatewayConfig) {
       processing = false;
     }
   }
+  function drainBriefings() {
+    if (briefingTask || shutdown.signal.aborted || config.hermesPort > 65531)
+      return;
+    briefingTask = (async () => {
+      while (
+        !shutdown.signal.aborted &&
+        !activeJob &&
+        (await writeBriefing())
+      ) {
+        /* drain available briefings */
+      }
+    })()
+      .catch(() => {
+        logBriefing("briefing_unavailable", "claim_or_cleanup");
+      })
+      .finally(() => {
+        briefingTask = undefined;
+      });
+  }
+  function wake() {
+    void drain();
+    drainBriefings();
+  }
   const channel = client
     .channel(`worker:${workerId}:jobs`, { config: { private: true } })
-    .on("broadcast", { event: "*" }, () => void drain())
+    .on("broadcast", { event: "*" }, wake)
     .subscribe((status) => {
-      if (status === "SUBSCRIBED") void drain();
+      if (status === "SUBSCRIBED") wake();
       else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT")
         state = "disconnected";
     });
@@ -439,7 +573,7 @@ async function runConnected(config: GatewayConfig) {
     if (session) void client.realtime.setAuth(session.access_token);
   });
   // Correct missed notifications after reconnect/completion; one low-frequency safety sweep.
-  const reconcile = setInterval(() => void drain(), 60000);
+  const reconcile = setInterval(wake, 60000);
   try {
     await delay(2147483647, undefined, { signal: shutdown.signal });
   } finally {
@@ -449,7 +583,7 @@ async function runConnected(config: GatewayConfig) {
     await client.removeChannel(channel);
     client.auth.stopAutoRefresh();
     while (processing) await delay(50);
-    await hermes.stop();
+    await Promise.all([hermes.stop(), briefingTask]);
   }
 }
 const bound = await listening;

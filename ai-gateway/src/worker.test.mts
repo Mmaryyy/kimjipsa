@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
   fetch: vi.fn(),
   stop: vi.fn(),
+  writeBriefing: vi.fn(),
   shutdown: () => {},
   context: { kind: "chat", attachments: [] as unknown[] },
 }));
@@ -23,7 +24,11 @@ vi.mock("node:fs/promises", () => ({
 }));
 vi.mock("./config.mts", () => ({
   gatewayRoot: "/unused/",
-  loadConfig: async () => ({ appUrl: "http://localhost:3000" }),
+  loadConfig: async () => ({
+    appUrl: "http://localhost:3000",
+    hermesProfile: "/unused/kimjipsa",
+    hermesPort: 8643,
+  }),
   workerPassword: async () => "test-password",
 }));
 vi.mock("./hermes.mts", () => ({
@@ -34,6 +39,7 @@ vi.mock("./hermes.mts", () => ({
   HermesRuntime: class {
     ready = vi.fn();
     run = mocks.run;
+    writeMorningBriefing = mocks.writeBriefing;
     finish = vi.fn();
     stop = mocks.stop;
   },
@@ -117,7 +123,9 @@ it.each([
     });
     let claimed = false;
     mocks.rpc.mockImplementation(
-      async (_name: string, { operation }: { operation: string }) => {
+      async (name: string, { operation }: { operation: string }) => {
+        if (name === "morning_briefing_command")
+          return { data: null, error: { code: "PGRST202" } };
         if (operation !== "claim") return { data: null };
         if (claimed) {
           mocks.shutdown();
@@ -176,3 +184,99 @@ it.each([
     expect(mocks.stop).toHaveBeenCalled();
   },
 );
+
+it("채팅 임대가 별도 실행 중인 브리핑을 취소하고 완료 응답을 먼저 보내요", async () => {
+  vi.resetModules();
+  vi.clearAllMocks();
+  mocks.context = { kind: "chat", attachments: [] };
+  mocks.run.mockResolvedValue(
+    agentResultSchema.parse({ kind: "reply", text: "채팅 응답" }),
+  );
+  vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  vi.spyOn(process, "once").mockImplementation((event, listener) => {
+    if (event === "SIGTERM") mocks.shutdown = listener;
+    return process;
+  });
+  const id = "11111111-1111-4111-8111-111111111111";
+  let briefClaimed = false;
+  let chatClaimed = false;
+  let aborted = false;
+  let notifyStarted: () => void;
+  const started = new Promise<void>((resolve) => {
+    notifyStarted = resolve;
+  });
+  mocks.writeBriefing.mockImplementation(
+    async (_id, _model, signal: AbortSignal) => {
+      notifyStarted();
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener(
+          "abort",
+          () => {
+            aborted = true;
+            reject(signal.reason);
+          },
+          { once: true },
+        );
+      });
+    },
+  );
+  mocks.rpc.mockImplementation(
+    async (name: string, { operation }: { operation: string }) => {
+      if (operation !== "claim") return { data: null };
+      if (name === "morning_briefing_command") {
+        if (briefClaimed) return { data: null };
+        briefClaimed = true;
+        return {
+          data: {
+            id: "1",
+            lease: id,
+            due: new Date(Date.now() + 60000).toISOString(),
+            model: {
+              limit: 38,
+              sample: ["event", "todo", "due", "cart", "stock"].map((area) => ({
+                area,
+                count: 0,
+                items: [],
+              })),
+              required: { push: [], opening: [] },
+            },
+          },
+        };
+      }
+      if (chatClaimed) {
+        mocks.shutdown();
+        return { data: null };
+      }
+      chatClaimed = true;
+      await started;
+      return {
+        data: {
+          id,
+          familyId: id,
+          leaseToken: id,
+          configVersion: 1,
+          memoryVersion: 1,
+          kind: "chat",
+          hermesRunId: null,
+        },
+      };
+    },
+  );
+  mocks.fetch.mockImplementation(async () =>
+    Response.json({ ok: true, data: null }),
+  );
+  vi.stubGlobal("fetch", mocks.fetch);
+  await import("./worker.mts");
+  expect(aborted).toBe(true);
+  expect(
+    mocks.fetch.mock.calls.some(
+      ([url]) => url.pathname === "/api/agent/complete",
+    ),
+  ).toBe(true);
+  expect(
+    mocks.rpc.mock.calls.some(
+      ([name, args]) =>
+        name === "morning_briefing_command" && args.operation === "complete",
+    ),
+  ).toBe(false);
+});
