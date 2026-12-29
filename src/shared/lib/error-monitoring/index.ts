@@ -11,6 +11,7 @@ const errorTypes = new Set([
 
 const routeSegments = new Set([
   "api",
+  "mcp",
   "login",
   "onboarding",
   "restock",
@@ -146,6 +147,10 @@ export function initializeErrorMonitoring(dsn: string | undefined) {
     tracesSampleRate: 0,
     beforeSendLog: () => null,
     beforeSendMetric: () => null,
-    beforeSend: sanitizeErrorEvent,
+    beforeSend: (event) => {
+      const route = sanitizeErrorRoute(event.request?.url);
+      if (route === "/api/mcp" || route?.startsWith("/api/mcp/")) return null;
+      return sanitizeErrorEvent(event);
+    },
   });
 }

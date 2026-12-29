@@ -27,6 +27,7 @@
     "@dnd-kit/sortable": "10.0.0",
     "@dnd-kit/utilities": "3.2.2",
     "@hookform/resolvers": "5.9.1",
+    "@modelcontextprotocol/server": "2.6.0",
     "@ncdai/react-wheel-picker": "1.2.3",
     "@sentry/nextjs": "11.11.0",
     "@supabase/ssr": "0.12.7",
