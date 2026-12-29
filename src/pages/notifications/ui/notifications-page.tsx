@@ -3,6 +3,7 @@ import { LoaderCircle } from "lucide-react";
 import { useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { format, subDays } from "date-fns";
+import { ko } from "date-fns/locale";
 import { tz } from "@date-fns/tz";
 import {
   useNotifications,
@@ -51,6 +52,7 @@ function NotificationRow({
   onRead: (notification: Notification) => void;
 }) {
   const unread = notification.read_at === null;
+  const briefing = notification.payload.briefing;
   return (
     <ListRow data-od-id="notification-row">
       <TextButton
@@ -77,7 +79,16 @@ function NotificationRow({
           <div className="flex min-w-0 flex-row flex-1 items-start justify-between">
             <span className="min-w-0 flex-1 whitespace-pre-line [overflow-wrap:anywhere]">
               {unread && <span className="sr-only">안 읽음: </span>}
-              {notificationMessage(notification)}
+              {briefing ? (
+                <>
+                  <Text as="span" variant="headline" className="block">
+                    오늘의 브리핑
+                  </Text>
+                  {briefing.opening}
+                </>
+              ) : (
+                notificationMessage(notification)
+              )}
             </span>
             <time
               dateTime={notification.created_at}
@@ -96,11 +107,14 @@ function NotificationsList({
 }: {
   onNavigate: (path?: string) => void;
 }) {
-  const notifications = useNotifications();
+  const notifications = useNotifications(true);
   const mark = useMarkNotificationsRead();
   const busy = useRef(false);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [failure, setFailure] = useState("");
+  const [selectedId, setSelected] = useState<string | null>(null);
+  const selected = notifications.data?.find((entry) => entry.id === selectedId);
+  const briefing = selected?.payload.briefing;
   const onRead = async (notification?: Notification) => {
     if (busy.current) return;
     busy.current = true;
@@ -108,7 +122,11 @@ function NotificationsList({
     setFailure("");
     try {
       await mark.mutateAsync(notification ? { id: notification.id } : {});
-      if (notification) onNavigate(notificationTarget(notification));
+      if (notification?.payload.briefing) {
+        const refreshed = await notifications.refetch({ throwOnError: true });
+        if (refreshed.data?.some((entry) => entry.id === notification.id))
+          setSelected(notification.id);
+      } else if (notification) onNavigate(notificationTarget(notification));
     } catch (error) {
       busy.current = false;
       setPendingId(null);
@@ -116,7 +134,7 @@ function NotificationsList({
         error instanceof Error ? error.message : "읽음 처리하지 못했어요.",
       );
     } finally {
-      if (!notification) {
+      if (!notification || notification.payload.briefing) {
         busy.current = false;
         setPendingId(null);
       }
@@ -133,7 +151,11 @@ function NotificationsList({
     groups.set(label, group);
   }
   let content;
-  if (notifications.isPending) content = <NotificationsSkeleton />;
+  if (
+    notifications.isPending ||
+    (notifications.isFetching && !notifications.isFetchedAfterMount)
+  )
+    content = <NotificationsSkeleton />;
   else if (notifications.isError)
     content = (
       <ErrorState
@@ -169,10 +191,25 @@ function NotificationsList({
       historyManaged
       open
       onOpenChange={(open) => {
-        if (!open) onNavigate();
+        if (open) return;
+        if (selected) setSelected(null);
+        else onNavigate();
       }}
-      title="알림"
-      description="최근 알림 30개를 확인할 수 있어요."
+      title={briefing ? "오늘의 브리핑" : "알림"}
+      leadingAction={
+        briefing
+          ? () => (
+              <TextButton autoFocus onClick={() => setSelected(null)}>
+                ‹ 알림
+              </TextButton>
+            )
+          : undefined
+      }
+      description={
+        briefing
+          ? "오늘 챙길 내용을 확인할 수 있어요."
+          : "최근 알림 30개를 확인할 수 있어요."
+      }
       odId="notifications-main"
       className="h-[var(--sheet-mobile-max-height)] md:h-[var(--sheet-desktop-max-height)]"
       onCloseAutoFocus={(event) => {
@@ -182,22 +219,24 @@ function NotificationsList({
           ?.focus();
       }}
       action={
-        <TextButton
-          data-od-id="notifications-read-all"
-          disabled={!unread || pendingId !== null}
-          aria-busy={pendingId === "all"}
-          onClick={() => {
-            void onRead();
-          }}
-        >
-          {pendingId === "all" && (
-            <LoaderCircle
-              aria-hidden
-              className="size-4 animate-spin motion-reduce:animate-none"
-            />
-          )}
-          {pendingId === "all" ? "읽음 처리 중" : "모두 읽음"}
-        </TextButton>
+        briefing ? undefined : (
+          <TextButton
+            data-od-id="notifications-read-all"
+            disabled={!unread || pendingId !== null}
+            aria-busy={pendingId === "all"}
+            onClick={() => {
+              void onRead();
+            }}
+          >
+            {pendingId === "all" && (
+              <LoaderCircle
+                aria-hidden
+                className="size-4 animate-spin motion-reduce:animate-none"
+              />
+            )}
+            {pendingId === "all" ? "읽음 처리 중" : "모두 읽음"}
+          </TextButton>
+        )
       }
     >
       {failure && (
@@ -205,7 +244,29 @@ function NotificationsList({
           {failure}
         </Text>
       )}
-      {content}
+      {selected && briefing ? (
+        <section>
+          <GroupLabel>
+            {format(new Date(selected.created_at), "M월 d일 EEEE · a h:mm", {
+              ...dateOptions,
+              locale: ko,
+            })}
+          </GroupLabel>
+          <List>
+            {[
+              briefing.opening,
+              ...briefing.paragraphs,
+              ...(selected.payload.personal ?? []),
+            ].map((paragraph, index) => (
+              <ListRow key={index}>
+                <Text as="p">{paragraph}</Text>
+              </ListRow>
+            ))}
+          </List>
+        </section>
+      ) : (
+        content
+      )}
     </Sheet>
   );
 }

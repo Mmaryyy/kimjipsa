@@ -16,6 +16,10 @@ import {
   notificationMessage,
   notificationTarget,
 } from "../lib/notification.utils";
+import {
+  briefingDataSchema,
+  morningBriefings,
+} from "../lib/morning-briefing.utils";
 import { sendWebPush, vapidConfigured } from "./web-push.server";
 
 function workerClient() {
@@ -25,26 +29,32 @@ function workerClient() {
   const client = createClient<Database>(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  return async (operation: string, input: Json = {}) => {
-    const { data, error } = await client.rpc("notification_worker", {
+  return async (operation: string, input: Json = {}, signal?: AbortSignal) => {
+    const request = client.rpc("notification_worker", {
       worker_secret: secret,
       operation,
       input,
     });
+    const { data, error } = await (signal
+      ? request.abortSignal(signal)
+      : request);
     throwDatabaseError(error);
     return data;
   };
 }
-export async function dispatchPendingPush() {
+export async function dispatchPendingPush(briefingOnly = false) {
   if (!vapidConfigured()) return;
   const rpc = workerClient();
-  const entries = z
-    .array(
-      notificationSchema.extend({
-        subscriptions: z.array(pushSubscriptionSchema),
-      }),
-    )
-    .parse(await rpc("claim_push"));
+  const claimed = z
+    .array(z.unknown())
+    .parse(await rpc(briefingOnly ? "claim_briefing_push" : "claim_push"));
+  const entrySchema = notificationSchema.extend({
+    subscriptions: z.array(pushSubscriptionSchema),
+  });
+  const entries = claimed.flatMap((row) => {
+    const parsed = entrySchema.safeParse(row);
+    return parsed.success ? [parsed.data] : [];
+  });
   await Promise.all(
     entries.map(async (entry) => {
       const url = notificationTarget(entry) ?? notificationsPath;
@@ -54,6 +64,7 @@ export async function dispatchPendingPush() {
           const result = await sendWebPush(subscription, {
             id: entry.id,
             body,
+            ...(entry.payload.briefing && { title: "오늘의 브리핑" }),
             url,
           });
           if (result === "expired")
@@ -61,7 +72,7 @@ export async function dispatchPendingPush() {
               userId: entry.user_id,
               endpoint: subscription.endpoint,
             });
-          else if (result === "retry")
+          else if (result === "retry" && !entry.payload.briefing)
             await rpc("release_push", {
               notificationId: entry.id,
               endpoint: subscription.endpoint,
@@ -94,5 +105,45 @@ export async function runScheduledNotifications(
   });
   for (const candidate of candidates) await rpc("schedule", candidate);
   await dispatchPendingPush();
-  return { scheduled: candidates.length };
+  let published = 0;
+  if (current.briefingVersion) {
+    let briefings: ReturnType<typeof morningBriefings> | undefined;
+    try {
+      const briefingData = briefingDataSchema.parse(
+        await rpc("briefing_data", {}, AbortSignal.timeout(3000)),
+      );
+      briefings = morningBriefings({ ...current, briefingData });
+      if (briefings.publish.length)
+        published = z
+          .number()
+          .parse(
+            await rpc(
+              "briefing_publish",
+              briefings.publish,
+              AbortSignal.timeout(3000),
+            ),
+          );
+    } catch {
+      console.error("morning_briefing_primary_failed");
+      try {
+        published = z
+          .number()
+          .parse(await rpc("briefing_fallback", {}, AbortSignal.timeout(3000)));
+      } catch {
+        console.error("morning_briefing_fallback_failed");
+      }
+    }
+    try {
+      if (published) await dispatchPendingPush(true);
+      if (briefings)
+        await rpc(
+          "briefing_prepare",
+          briefings.prepare,
+          AbortSignal.timeout(3000),
+        );
+    } catch {
+      console.error("morning_briefing_dispatch_or_prepare_failed");
+    }
+  }
+  return { scheduled: candidates.length + published };
 }

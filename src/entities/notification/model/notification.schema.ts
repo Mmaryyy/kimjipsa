@@ -21,6 +21,27 @@ export const notificationSchema = z.object({
     "project_reservation_due",
   ]),
   payload: z.object({
+    briefing: z
+      .object({
+        push: z.string(),
+        opening: z.string(),
+        paragraphs: z.array(z.string()),
+        source: z.enum(["ai", "rules"]),
+        count: z.number().int().nonnegative().optional(),
+      })
+      .refine(
+        ({ push, opening, source, count }) =>
+          source !== "ai" ||
+          (count !== undefined &&
+            Array.from(push).length <=
+              (count === 0 ? 38 : count <= 5 ? 54 : 48) &&
+            Array.from(opening).length <= 600 &&
+            !/(?:[a-z][a-z\d+.-]*:\/\/|www\.|[a-z0-9-]+\.(?:com|net|org|kr|io)\b|\]\(|(?:mailto|tel|data|javascript):|[\p{Cc}<>]|(?:개인|비공개)\s*(?:일정|할\s*일))/iu.test(
+              push + opening,
+            )),
+      )
+      .optional(),
+    personal: z.array(z.string()).optional(),
     eventId: z.uuid().optional(),
     occurrenceDate: z.iso.date().optional(),
     occurrences: z

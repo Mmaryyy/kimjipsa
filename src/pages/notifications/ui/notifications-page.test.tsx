@@ -198,3 +198,34 @@ describe("CAL-09 알림 목록", () => {
     expect(refetch).toHaveBeenCalledOnce();
   });
 });
+
+it("브리핑의 본인 개인 항목은 알림을 읽고 전체 브리핑을 열었을 때만 보여요", async () => {
+  const data = [
+    {
+      ...notification,
+      kind: "morning_summary",
+      payload: {
+        briefing: {
+          push: "푸시 문구",
+          opening: "공유 요약",
+          paragraphs: ["공유 상세"],
+          source: "rules",
+        },
+        personal: ["본인 개인 일정"],
+      },
+    },
+  ];
+  refetch.mockResolvedValue({ data });
+  useNotifications.mockReturnValue({ data, refetch });
+  render(<NotificationsPage />);
+  const row = screen.getByRole("button", { name: /오늘의 브리핑.*공유 요약/ });
+  expect(screen.queryByText("본인 개인 일정")).toBeNull();
+  fireEvent.click(row);
+  expect(
+    await screen.findByRole("dialog", { name: "오늘의 브리핑" }),
+  ).toBeVisible();
+  expect(screen.getByText("본인 개인 일정")).toBeVisible();
+  expect(mutateAsync).toHaveBeenCalledWith({ id: "notice" });
+  fireEvent.click(screen.getByRole("button", { name: "‹ 알림" }));
+  expect(screen.queryByText("본인 개인 일정")).toBeNull();
+});

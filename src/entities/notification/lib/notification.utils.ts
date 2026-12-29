@@ -1,4 +1,4 @@
-import { eventRoutes } from "@/shared/config";
+import { eventRoutes, notificationsPath } from "@/shared/config";
 import type { Notification } from "../model/notification.schema";
 const actions = {
   event_created: "등록되었어요.",
@@ -13,6 +13,8 @@ export function notificationMessage(notification: Notification) {
     return `${title}${time} 시작 전이에요.`;
   }
   if (notification.kind === "morning_summary") {
+    if (notification.payload.briefing)
+      return notification.payload.briefing.push;
     const { count, times, projectDeadlineTitle, projectCount } =
       notification.payload;
     const lines = [];
@@ -60,9 +62,11 @@ export function notificationEventId(payload: Notification["payload"]) {
 
 export function notificationTarget({ kind, payload }: Notification) {
   if (kind === "morning_summary")
-    return payload.projectCount && !payload.count
-      ? "/"
-      : `${eventRoutes.calendar}?date=${payload.date}&view=day`;
+    return payload.briefing
+      ? notificationsPath
+      : payload.projectCount && !payload.count
+        ? "/"
+        : `${eventRoutes.calendar}?date=${payload.date}&view=day`;
   if (payload.projectId && payload.deadlineKind) {
     const section =
       payload.deadlineKind === "task"
