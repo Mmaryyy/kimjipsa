@@ -8,15 +8,20 @@ declare
   first_user uuid := null;
   second_user uuid := null;
   event_triggers_reviewed boolean := false;
+  ddl_role name := current_user;
   home uuid;
   actor uuid;
   other_user uuid;
   grant_key text;
-  expected jsonb;
+  expected_todos jsonb;
+  expected_shopping jsonb;
   actual jsonb;
   outsider_cursor uuid;
 begin
   perform set_config('lock_timeout', '3s', true);
+  if ddl_role is distinct from session_user then
+    raise exception 'REHEARSAL_START_ROLE_MISMATCH';
+  end if;
   if to_regnamespace('mcp_oauth_private') is not null
     or exists (select 1 from pg_roles where rolname = 'kimjipsa_mcp_oauth') then
     raise exception 'REHEARSAL_PREEXISTING_OAUTH';
@@ -215,10 +220,19 @@ revoke kimjipsa_mcp_reader from current_user;
 declare
   violations text;
 begin
+  -- Exception predicates below still match each approved object individually.
+  with reviewed_extension_members as (
+    select e.extname, d.classid, d.objid
+    from pg_catalog.pg_depend d
+    join pg_catalog.pg_extension e on e.oid = d.refobjid
+    where d.refclassid = 'pg_catalog.pg_extension'::regclass
+      and d.deptype = 'e' and d.objsubid = 0 and d.refobjsubid = 0
+      and ((e.extname = 'pg_net' and e.extversion = '0.20.4') or e.extname = 'pg_cron')
+  )
   select string_agg(object_name, ', ' order by object_name) into violations
   from (
     select format('%I', r.rolname) as object_name
-    from pg_roles r where r.rolname in ('authenticated', 'kimjipsa_mcp_reader')
+    from pg_roles r where r.rolname <> 'kimjipsa_mcp_oauth'
       and pg_has_role('kimjipsa_mcp_oauth', r.oid, 'MEMBER')
     union
     select format('%I', n.nspname) from pg_namespace n
@@ -230,20 +244,56 @@ begin
     where n.nspname not in ('pg_catalog', 'information_schema')
       and not (n.nspname = 'mcp_oauth_private'
         and c.relname in ('allowed_users', 'connections', 'artifacts', 'request_limits'))
-      and has_schema_privilege('kimjipsa_mcp_oauth', n.oid, 'USAGE')
+      and not (
+        n.nspname = 'net'
+        and ((c.relkind = 'r' and c.relname in ('_http_response', 'http_request_queue'))
+          or (c.relkind = 'S' and c.relname = 'http_request_queue_id_seq'))
+        and exists (select 1 from reviewed_extension_members e
+          where e.extname = 'pg_net'
+            and e.classid = 'pg_catalog.pg_class'::regclass and e.objid = c.oid)
+      )
+      and not (
+        n.nspname = 'cron' and c.relkind = 'S' and c.relname in ('jobid_seq', 'runid_seq')
+        and exists (select 1 from reviewed_extension_members e
+          where e.extname = 'pg_cron'
+            and e.classid = 'pg_catalog.pg_class'::regclass and e.objid = c.oid)
+      )
       and case when c.relkind in ('r', 'v', 'm', 'p', 'f') then
-        has_any_column_privilege('kimjipsa_mcp_oauth', c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
-        or has_table_privilege('kimjipsa_mcp_oauth', c.oid, 'DELETE, TRUNCATE, TRIGGER')
+        has_schema_privilege('kimjipsa_mcp_oauth', n.oid, 'USAGE')
+        and (has_any_column_privilege('kimjipsa_mcp_oauth', c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+          or has_table_privilege('kimjipsa_mcp_oauth', c.oid, 'DELETE, TRUNCATE, TRIGGER'))
+      -- Sequence functions can resolve the sequence by OID without a schema lookup.
       when c.relkind = 'S' then
         has_sequence_privilege('kimjipsa_mcp_oauth', c.oid, 'USAGE, SELECT, UPDATE')
       else false end
     union
-    select format('%I.%I', n.nspname, p.proname)
+    select format('%I.%I(%s)', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid))
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname not in ('pg_catalog', 'information_schema')
       and p.oid not in ('mcp_oauth_private.list_todos(text,uuid,integer,uuid)'::regprocedure,
         'mcp_oauth_private.list_shopping(text,uuid,integer,uuid)'::regprocedure)
-      and p.prosecdef and has_schema_privilege('kimjipsa_mcp_oauth', n.oid, 'USAGE')
+      and not (
+        n.nspname = 'net' and p.prokind = 'f' and not p.prosecdef
+        and p.oid in (
+          pg_catalog.to_regprocedure('net.http_get(pg_catalog.text,pg_catalog.jsonb,pg_catalog.jsonb,pg_catalog.int4)'),
+          pg_catalog.to_regprocedure('net.http_post(pg_catalog.text,pg_catalog.jsonb,pg_catalog.jsonb,pg_catalog.jsonb,pg_catalog.int4)'),
+          pg_catalog.to_regprocedure('net.http_delete(pg_catalog.text,pg_catalog.jsonb,pg_catalog.jsonb,pg_catalog.int4,pg_catalog.jsonb)'),
+          pg_catalog.to_regprocedure('net.http_collect_response(pg_catalog.int8,pg_catalog.bool)'),
+          pg_catalog.to_regprocedure('net._await_response(pg_catalog.int8)'),
+          pg_catalog.to_regprocedure('net._encode_url_with_params_array(pg_catalog.text,pg_catalog.text[])'),
+          pg_catalog.to_regprocedure('net._http_collect_response(pg_catalog.int8,pg_catalog.bool)'),
+          pg_catalog.to_regprocedure('net._urlencode_string(pg_catalog.varchar)'),
+          pg_catalog.to_regprocedure('net.check_worker_is_up()'),
+          pg_catalog.to_regprocedure('net.wait_until_running()'),
+          pg_catalog.to_regprocedure('net.wake()'),
+          pg_catalog.to_regprocedure('net.worker_restart()')
+        ) is true
+        and exists (select 1 from reviewed_extension_members e
+          where e.extname = 'pg_net'
+            and e.classid = 'pg_catalog.pg_proc'::regclass and e.objid = p.oid)
+      )
+      -- SECURITY INVOKER routines may still write or enqueue external requests.
+      and has_schema_privilege('kimjipsa_mcp_oauth', n.oid, 'USAGE')
       and has_function_privilege('kimjipsa_mcp_oauth', p.oid, 'EXECUTE')
   ) as unexpected;
   if violations is not null then
@@ -252,6 +302,24 @@ begin
 end;
 
 -- APPLY BODY END
+
+  if current_user is distinct from ddl_role then
+    raise exception 'REHEARSAL_DDL_ROLE_MISMATCH';
+  end if;
+
+  -- PostgreSQL 16+ gives a non-superuser role creator ADMIN without SET.
+  -- Add only SET to the session's own membership after the production audit.
+  if not pg_has_role(session_user, 'kimjipsa_mcp_oauth', 'SET') then
+    begin
+      grant kimjipsa_mcp_oauth to current_user with inherit false, set true;
+    exception
+      when insufficient_privilege then
+        raise exception using errcode = '42501', message = 'REHEARSAL_OAUTH_SET_ROLE_GRANT_DENIED';
+    end;
+  end if;
+  if not pg_has_role(session_user, 'kimjipsa_mcp_oauth', 'SET') then
+    raise exception 'REHEARSAL_OAUTH_SET_ROLE_REQUIRED';
+  end if;
 
   insert into mcp_oauth_private.allowed_users values (first_user), (second_user);
   insert into mcp_oauth_private.connections (id, user_id, family_id, client_id)
@@ -264,23 +332,29 @@ end;
       where family_id = home and owner_id = other_user and visibility = 'private' order by id limit 1;
     if outsider_cursor is null then raise exception 'REHEARSAL_PRIVATE_TODO_FIXTURE_REQUIRED'; end if;
 
-    select coalesce(jsonb_agg(to_jsonb(limited) - 'id' order by limited.id), '[]'::jsonb) into expected
+    select coalesce(jsonb_agg(to_jsonb(limited) - 'id' order by limited.id), '[]'::jsonb) into expected_todos
     from (select id, title, due_on, visibility, completed_at is not null as completed
           from public.todos where family_id = home and (visibility = 'shared' or owner_id = actor)
           order by id limit 50) limited;
+    select coalesce(jsonb_agg(to_jsonb(limited) - 'id' order by limited.id), '[]'::jsonb) into expected_shopping
+    from (select c.id, c.name, c.quantity, u.name as unit, c.is_checked
+          from public.cart_items c left join public.units u on u.id = c.unit_id and u.family_id = c.family_id
+          where c.family_id = home and c.purchased_at is null order by c.id limit 50) limited;
+    set local role kimjipsa_mcp_oauth;
+    if current_user is distinct from 'kimjipsa_mcp_oauth'::name
+      or session_user is distinct from ddl_role then
+      raise exception 'REHEARSAL_OAUTH_ROLE_MISMATCH';
+    end if;
+
     actual := mcp_oauth_private.list_todos(grant_key, actor, 50, null);
-    if actual->>'status' is distinct from 'ok' or actual->'items' is distinct from expected
+    if actual->>'status' is distinct from 'ok' or actual->'items' is distinct from expected_todos
       or mcp_oauth_private.list_todos(grant_key, actor, 50, outsider_cursor) is distinct from actual
       or mcp_oauth_private.list_todos(grant_key, other_user, 50, null)->>'status' is distinct from 'denied' then
       raise exception 'REHEARSAL_TODO_SCOPE_MISMATCH';
     end if;
 
-    select coalesce(jsonb_agg(to_jsonb(limited) - 'id' order by limited.id), '[]'::jsonb) into expected
-    from (select c.id, c.name, c.quantity, u.name as unit, c.is_checked
-          from public.cart_items c left join public.units u on u.id = c.unit_id and u.family_id = c.family_id
-          where c.family_id = home and c.purchased_at is null order by c.id limit 50) limited;
     actual := mcp_oauth_private.list_shopping(grant_key, actor, 50, null);
-    if actual->>'status' is distinct from 'ok' or actual->'items' is distinct from expected then
+    if actual->>'status' is distinct from 'ok' or actual->'items' is distinct from expected_shopping then
       raise exception 'REHEARSAL_CART_SCOPE_MISMATCH';
     end if;
     update mcp_oauth_private.connections set revoked_at = now() where id = grant_key;
@@ -292,6 +366,11 @@ end;
     end;
     if mcp_oauth_private.list_todos(grant_key, actor, 0, null)->>'status' is distinct from 'denied' then
       raise exception 'REHEARSAL_REVOKE_MISMATCH';
+    end if;
+
+    set local role none;
+    if current_user is distinct from ddl_role then
+      raise exception 'REHEARSAL_DDL_ROLE_RESTORE_FAILED';
     end if;
   end loop;
 

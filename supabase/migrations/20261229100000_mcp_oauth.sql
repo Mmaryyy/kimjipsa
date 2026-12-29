@@ -162,10 +162,19 @@ revoke kimjipsa_mcp_reader from current_user;
 declare
   violations text;
 begin
+  -- Exception predicates below still match each approved object individually.
+  with reviewed_extension_members as (
+    select e.extname, d.classid, d.objid
+    from pg_catalog.pg_depend d
+    join pg_catalog.pg_extension e on e.oid = d.refobjid
+    where d.refclassid = 'pg_catalog.pg_extension'::regclass
+      and d.deptype = 'e' and d.objsubid = 0 and d.refobjsubid = 0
+      and ((e.extname = 'pg_net' and e.extversion = '0.20.4') or e.extname = 'pg_cron')
+  )
   select string_agg(object_name, ', ' order by object_name) into violations
   from (
     select format('%I', r.rolname) as object_name
-    from pg_roles r where r.rolname in ('authenticated', 'kimjipsa_mcp_reader')
+    from pg_roles r where r.rolname <> 'kimjipsa_mcp_oauth'
       and pg_has_role('kimjipsa_mcp_oauth', r.oid, 'MEMBER')
     union
     select format('%I', n.nspname) from pg_namespace n
@@ -177,20 +186,56 @@ begin
     where n.nspname not in ('pg_catalog', 'information_schema')
       and not (n.nspname = 'mcp_oauth_private'
         and c.relname in ('allowed_users', 'connections', 'artifacts', 'request_limits'))
-      and has_schema_privilege('kimjipsa_mcp_oauth', n.oid, 'USAGE')
+      and not (
+        n.nspname = 'net'
+        and ((c.relkind = 'r' and c.relname in ('_http_response', 'http_request_queue'))
+          or (c.relkind = 'S' and c.relname = 'http_request_queue_id_seq'))
+        and exists (select 1 from reviewed_extension_members e
+          where e.extname = 'pg_net'
+            and e.classid = 'pg_catalog.pg_class'::regclass and e.objid = c.oid)
+      )
+      and not (
+        n.nspname = 'cron' and c.relkind = 'S' and c.relname in ('jobid_seq', 'runid_seq')
+        and exists (select 1 from reviewed_extension_members e
+          where e.extname = 'pg_cron'
+            and e.classid = 'pg_catalog.pg_class'::regclass and e.objid = c.oid)
+      )
       and case when c.relkind in ('r', 'v', 'm', 'p', 'f') then
-        has_any_column_privilege('kimjipsa_mcp_oauth', c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
-        or has_table_privilege('kimjipsa_mcp_oauth', c.oid, 'DELETE, TRUNCATE, TRIGGER')
+        has_schema_privilege('kimjipsa_mcp_oauth', n.oid, 'USAGE')
+        and (has_any_column_privilege('kimjipsa_mcp_oauth', c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+          or has_table_privilege('kimjipsa_mcp_oauth', c.oid, 'DELETE, TRUNCATE, TRIGGER'))
+      -- Sequence functions can resolve the sequence by OID without a schema lookup.
       when c.relkind = 'S' then
         has_sequence_privilege('kimjipsa_mcp_oauth', c.oid, 'USAGE, SELECT, UPDATE')
       else false end
     union
-    select format('%I.%I', n.nspname, p.proname)
+    select format('%I.%I(%s)', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid))
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname not in ('pg_catalog', 'information_schema')
       and p.oid not in ('mcp_oauth_private.list_todos(text,uuid,integer,uuid)'::regprocedure,
         'mcp_oauth_private.list_shopping(text,uuid,integer,uuid)'::regprocedure)
-      and p.prosecdef and has_schema_privilege('kimjipsa_mcp_oauth', n.oid, 'USAGE')
+      and not (
+        n.nspname = 'net' and p.prokind = 'f' and not p.prosecdef
+        and p.oid in (
+          pg_catalog.to_regprocedure('net.http_get(pg_catalog.text,pg_catalog.jsonb,pg_catalog.jsonb,pg_catalog.int4)'),
+          pg_catalog.to_regprocedure('net.http_post(pg_catalog.text,pg_catalog.jsonb,pg_catalog.jsonb,pg_catalog.jsonb,pg_catalog.int4)'),
+          pg_catalog.to_regprocedure('net.http_delete(pg_catalog.text,pg_catalog.jsonb,pg_catalog.jsonb,pg_catalog.int4,pg_catalog.jsonb)'),
+          pg_catalog.to_regprocedure('net.http_collect_response(pg_catalog.int8,pg_catalog.bool)'),
+          pg_catalog.to_regprocedure('net._await_response(pg_catalog.int8)'),
+          pg_catalog.to_regprocedure('net._encode_url_with_params_array(pg_catalog.text,pg_catalog.text[])'),
+          pg_catalog.to_regprocedure('net._http_collect_response(pg_catalog.int8,pg_catalog.bool)'),
+          pg_catalog.to_regprocedure('net._urlencode_string(pg_catalog.varchar)'),
+          pg_catalog.to_regprocedure('net.check_worker_is_up()'),
+          pg_catalog.to_regprocedure('net.wait_until_running()'),
+          pg_catalog.to_regprocedure('net.wake()'),
+          pg_catalog.to_regprocedure('net.worker_restart()')
+        ) is true
+        and exists (select 1 from reviewed_extension_members e
+          where e.extname = 'pg_net'
+            and e.classid = 'pg_catalog.pg_proc'::regclass and e.objid = p.oid)
+      )
+      -- SECURITY INVOKER routines may still write or enqueue external requests.
+      and has_schema_privilege('kimjipsa_mcp_oauth', n.oid, 'USAGE')
       and has_function_privilege('kimjipsa_mcp_oauth', p.oid, 'EXECUTE')
   ) as unexpected;
   if violations is not null then

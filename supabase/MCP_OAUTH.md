@@ -23,6 +23,39 @@
 4. `supabase/rehearsal/20261229100000_mcp_oauth.sql` 전체를 명시적 거래 없이 한 문장으로 실행합니다. 설치·두 계정의 읽기 경계·권한·해제 불변성·되돌리기 확인 후 마지막 **`REHEARSAL_OK`** 예외가 발생해야 합니다. 다른 오류가 나오면 실패이며 운영 적용을 멈춥니다. 결과에 할 일·사용자 UUID·키는 출력되지 않습니다. 권한 위반은 객체 이름만 표시합니다.
 5. DO의 최종 예외는 DB 변경을 되돌립니다. 본문은 앱 테이블 쓰기, 시퀀스 변경, 외부 호출을 수행하지 않습니다. 별도의 외부 작업, 로그, 다른 트랜잭션에서 처리된 일은 DO가 되돌리지 못합니다. [DO 문](https://www.postgresql.org/docs/current/sql-do.html)
 
+### 시험의 역할 전환
+
+운영에서 보고된 `42501: permission denied for function list_todos`는 실제 호출 역할에만 실행 권한을 부여한 함수를 SQL Editor의 `postgres`가 직접 호출한 데서 발생했습니다. 조회 함수 소유자는 `kimjipsa_mcp_reader`이고, Supabase `postgres`는 슈퍼유저 권한으로 EXECUTE를 생략할 수 없습니다. [Supabase 슈퍼유저 제한](https://supabase.com/docs/guides/database/postgres/roles-superuser)
+
+- 최신 시험본은 기존 권한 검사 통과 후에만 필요에 따라 현재 세션 사용자에게 `SET TRUE, INHERIT FALSE` 멤버십을 추가합니다. PostgreSQL 16+에서 일반 역할 생성에 필요한 `CREATEROLE`과 생성자가 자동으로 받는 `ADMIN`은 역할 전환에 필요한 `SET`과 별개입니다. Supabase에서 추가 멤버십을 거부하거나 `SET` 권한이 확인되지 않으면 시험이 중단됩니다. 적용 SQL에는 시험용 멤버십이나 함수 EXECUTE 권한을 추가하지 않았습니다. [PostgreSQL 역할 생성자 권한](https://www.postgresql.org/docs/17/role-attributes.html) · [GRANT 역할 옵션](https://www.postgresql.org/docs/17/sql-grant.html)
+- 최초 실행 역할로 허용 사용자·가짜 연결을 넣고 비교용 결과를 계산합니다. 각 계정의 실제 조회, 비공개 커서, 연결 해제 UPDATE와 해제 불변성 검사는 `kimjipsa_mcp_oauth`로 전환하고 유효 역할을 확인한 뒤 실행합니다. `SET LOCAL ROLE NONE`으로 원래 세션 역할을 복구한 뒤 ACL 검사와 되돌리기를 수행합니다. 되돌리기에는 설치 때 만들어진 스키마·테이블의 소유권과 새 로그인 역할을 삭제할 권한이 필요합니다. 함수 DROP 경로도 PostgreSQL 17 소스에서 해당 스키마의 소유자를 허용합니다. 역할 전환과 시험 데이터는 DO 종료 예외로 함께 되돌아갑니다. [PostgreSQL SET ROLE](https://www.postgresql.org/docs/17/sql-set-role.html) · [DROP ROLE](https://www.postgresql.org/docs/17/sql-droprole.html) · [PostgreSQL 17 DROP 소유권 검사](https://github.com/postgres/postgres/blob/REL_17_STABLE/src/backend/commands/dropcmds.c#L92-L98)
+
+시험에는 저장소의 최신 [단일 DO 시험본](rehearsal/20261229100000_mcp_oauth.sql)을 사용하세요. 예전에 내려받은 외부 복사본에는 역할 전환 수정이 빠져 있을 수 있습니다. 역할 전환은 실제 OAuth DB 비밀번호·풀러 로그인 검증과 별개입니다.
+
+## 시험이 확장 객체의 권한에서 멈추는 경우
+
+[읽기 전용 카탈로그 확인 SQL](diagnostics/mcp_oauth_net_privileges.sql) 전체를 SQL Editor에서 실행합니다. 이 쿼리는 카탈로그와 권한 함수만 읽습니다. 앱 데이터, 키, 큐 내용은 조회하지 않습니다.
+
+- `oauth_role_exists = false`이면 롤백 뒤 역할이 없는 상태입니다. `oauth_schema_usage`, `oauth_effective_object_acl`, `oauth_named_access` 등 역할 기준 결과는 NULL입니다. `public_schema_acl`, `public_object_acl`, `public_column_acl`은 역할이 없어도 PUBLIC 권한을 보여줍니다. 두 PUBLIC ACL에 각각 스키마 USAGE와 객체 권한이 있으면 새 로그인 역할도 두 권한을 받습니다. 시퀀스 PUBLIC ACL에 USAGE·SELECT·UPDATE 중 하나가 있으면 스키마 USAGE 없이도 OID를 받는 내장 연산 경로를 권한 검사에서 차단합니다.
+- 역할이 있다면 `oauth_member_roles`는 역할 멤버십을, `oauth_schema_usage`와 `oauth_effective_object_acl`은 해당 로그인 역할의 유효 권한을 보여줍니다. `oauth_named_access`는 스키마 USAGE와 객체 권한이 모두 있는 경우입니다. `http_*` 행의 `EXECUTE`는 이름으로 호출할 권한을 뜻합니다. 함수 내부 의존 권한이나 실행 결과는 이 조회로 확인하지 않습니다.
+- 운영에서 전달받은 결과는 pg_net `0.20.4`이며, 롤백 뒤 OAuth 역할은 없었습니다. `PUBLIC`에 `net` USAGE, 두 테이블의 전체 권한, 시퀀스의 SELECT·UPDATE·USAGE, 네 invoker 함수의 EXECUTE가 있었습니다. 새 로그인 역할도 이 PUBLIC 권한을 받습니다. [pg_net 0.20.4 설치 SQL](https://github.com/supabase/pg_net/blob/v0.20.4/sql/pg_net.sql)
+- DO에서 승인된 예외는 다음 객체로 한정됩니다. 같은 이름의 다른 종류, 다른 함수 인자 타입, 해당 확장에 소속되지 않은 객체는 검사에 걸립니다. 다른 유효 권한·스키마 CREATE·역할 멤버십 위반이 나오면 OAuth를 끈 상태로 두세요. 이 SQL은 확장 객체의 정의와 ACL을 변경하지 않습니다. [확장 멤버십 카탈로그](https://www.postgresql.org/docs/current/catalog-pg-depend.html)
+  - **pg_net 0.20.4**: 일반 테이블 `net._http_response`, `net.http_request_queue`; 시퀀스 `net.http_request_queue_id_seq`; invoker 함수 `net.http_get(text,jsonb,jsonb,integer)`, `net.http_post(text,jsonb,jsonb,jsonb,integer)`, `net.http_delete(text,jsonb,jsonb,integer,jsonb)`, `net.http_collect_response(bigint,boolean)`, `net._await_response(bigint)`, `net._encode_url_with_params_array(text,text[])`, `net._http_collect_response(bigint,boolean)`, `net._urlencode_string(varchar)`, `net.check_worker_is_up()`, `net.wait_until_running()`, `net.wake()`, `net.worker_restart()`. [pg_net 0.20.4 SQL](https://github.com/supabase/pg_net/blob/v0.20.4/sql/pg_net.sql)
+  - **pg_cron**: `cron.jobid_seq`와 `cron.runid_seq` 시퀀스만 해당합니다. [pg_cron 작업 ID 정의](https://github.com/citusdata/pg_cron/blob/v1.6.7/pg_cron.sql) · [실행 기록 ID 정의](https://github.com/citusdata/pg_cron/blob/v1.6.7/pg_cron--1.2--1.3.sql)
+
+## 수용한 위험과 자격증명 관리
+
+- 이 예외로 MCP 전용 DB 로그인은 PUBLIC을 통해 대기열과 응답 테이블을 읽고 변경하며, 시퀀스와 위의 함수에 접근할 수 있습니다. DB 로그인 자격증명이 유출되거나 해당 로그인으로 SQL을 실행할 수 있으면 대기열 변조와 외부 요청 등록이 가능합니다. 실제 발송은 커밋, 워커 상태, 네트워크 정책에 따릅니다. [pg_net 워커](https://github.com/supabase/pg_net/blob/v0.20.4/src/worker.c)
+- 저장소의 알림과 집사 정리 스케줄은 Vault의 `cron_secret` 복호화 값을 `x-cron-secret` 요청 헤더에 담아 pg_net에 넘깁니다. 이 버전의 pg_net은 헤더 JSON을 `net.http_request_queue.headers`에 저장합니다. 앱의 알림 경로는 이 헤더를 서버의 `CRON_SECRET`과 비교합니다. 따라서 기존 예약 작업이 저장소 정의대로 동작하면 처리 대기 중인 행에 비밀 원문이 들어갈 수 있고, 대기열 읽기 권한이 있으면 이를 볼 수 있습니다. 운영 예약 작업의 실제 설치 상태와 현재 큐·로그의 값은 확인하지 않았습니다. [알림 스케줄](migrations/20261021010000_web_push.sql#L150) · [집사 정리 스케줄](migrations/20261104000000_family_agent.sql#L532) · [알림 인증 코드](../src/app/api/cron-notifications-route.ts#L13) · [pg_net POST 대기열 저장](https://github.com/supabase/pg_net/blob/v0.20.4/sql/pg_net.sql#L190-L202)
+- 추가 예외로 예약 작업 ID와 실행 기록 ID의 시퀀스에 접근할 수 있습니다. 실제 ACL이 시퀀스 상태 변경까지 허용하면 신규 예약 또는 실행 기록에서 ID 충돌이나 발급 실패가 생길 수 있습니다. `net.wake()`는 커밋 뒤 대기 중인 요청의 처리를 깨우고, `net.worker_restart()`는 재시작을 요청하므로 알림·집사 정리가 지연되거나 일시 중단될 수 있습니다. 이상이 의심되면 아래 자격증명 차단 절차를 먼저 수행하고 운영 담당자가 예약 등록, 실행 기록, 알림·집사 정리의 복구를 확인합니다. [PostgreSQL 시퀀스 권한](https://www.postgresql.org/docs/current/functions-sequence.html) · [pg_net 0.20.4 워커](https://github.com/supabase/pg_net/blob/v0.20.4/src/worker.c)
+- MCP DB 로그인 비밀번호는 다른 곳에 쓰지 않는 길고 무작위인 값으로 발급하고, 연결 문자열은 서버 전용 Vercel 환경 변수에만 보관합니다. 유출이 의심되면 OAuth를 끄고 관리자가 전용 역할의 로그인 권한을 비활성화하며 기존 연결도 종료합니다. 새 DB 비밀번호와 Vault의 `cron_secret`, 앱 서버의 `CRON_SECRET`을 함께 교체하고 알림·집사 정리가 정상인지 확인한 뒤 OAuth 재개 여부를 결정합니다. 큐나 로그의 원문을 확인용으로 출력하지 않습니다. [PostgreSQL 역할](https://www.postgresql.org/docs/current/sql-alterrole.html)
+
+## 운영 시험 재실행 순서
+
+1. OAuth를 끄고 기존 비밀 주소 함수 두 개가 설치되어 있는지, 새 OAuth 역할·스키마가 없는지 확인합니다. 두 자리에는 서로 다른 실제 사용자 UUID를 넣습니다. 두 사용자와 가정 행이 있고, 둘 다 같은 가정의 현재 구성원이며 각자 소유한 `private` 할 일이 그 가정에 한 건 이상 있어야 합니다. 없으면 앱에서만 준비합니다. 미구매 장보기가 없어도 빈 목록으로 시험합니다.
+2. 확인 SQL로 pg_net 버전·공개 권한을 확인하고, 위의 함수 정의 대조가 끝났을 때만 `event_triggers_reviewed`를 켭니다. 앱 미사용 시간에 최신 시험본 전체를 붙여넣습니다. 3초는 잠금마다 기다리는 한도입니다. 20초 문장 상한은 DO 시작 전에 **같은 연결**에 설정·확인된 경우에만 적용되므로 SQL Editor에서 연결 재사용이 불명확하면 상한이 있다고 가정하지 않습니다.
+3. DO 끝에는 **`REHEARSAL_OK`** 예외와 롤백이 예상됩니다. 권한 검사 뒤의 두 계정 읽기·비공개 커서·해제 불변성·기존 함수 권한·되돌리기 검사 중 다른 오류가 나거나 마지막 오류를 확인하지 못하면 적용을 멈춥니다. 시험 성공 뒤 별도 승인에 따라 운영 적용을 진행합니다.
+
 ## 격리 실제 연결 뒤 운영 적용
 
 1. `supabase/migrations/20261229100000_mcp_oauth.sql`의 단일 DO를 적용합니다. `pg_catalog`와 `information_schema`를 제외한 스키마에서 역할의 예상 밖 권한이 확인되면 객체 이름을 보고 멈춥니다. 기존 역할이나 PUBLIC 권한을 임의로 고치지 않습니다.
