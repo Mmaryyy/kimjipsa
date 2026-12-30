@@ -2,23 +2,32 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import type { NextApiRequest, NextApiResponse } from "next";
 import Provider, { type AdapterPayload } from "oidc-provider";
 import { afterEach, expect, it, vi } from "vitest";
 import type * as OAuthStore from "./store";
 // eslint-disable-next-line boundaries/no-unknown-dependencies -- Verify the production bundler configuration.
 import nextConfig from "../../../../next.config";
 
-const { clients, artifacts, requestAllowed, availableWrites } = vi.hoisted(
-  () => ({
+const accountId = "fixture-account";
+const { clients, artifacts, requestAllowed, availableWrites, database } =
+  vi.hoisted(() => ({
+    database: vi.fn<
+      (
+        query: TemplateStringsArray,
+        ...values: unknown[]
+      ) => Promise<{ user_id: string }[]>
+    >(async () => [{ user_id: accountId }]),
     clients: new Map<string, AdapterPayload>(),
     artifacts: new Map<string, AdapterPayload>(),
     requestAllowed: vi.fn(async () => true),
     availableWrites: vi.fn<() => Promise<"todo"[]>>(async () => []),
-  }),
-);
+  }));
 
 vi.mock("./store", async (importOriginal) => ({
   ...(await importOriginal<typeof OAuthStore>()),
+  oauthUsers: () => [accountId],
+  database: () => database,
   atomic: (work: () => Promise<unknown>) => work(),
   OAuthAdapter: class {
     constructor(private model: string) {}
@@ -32,6 +41,14 @@ vi.mock("./store", async (importOriginal) => ({
           ? clients.get(id)
           : artifacts.get(this.model + ":" + id);
       return payload && { ...payload };
+    }
+    async findByUid(uid: string) {
+      return [...artifacts.entries()].find(
+        ([id, payload]) => id.startsWith("Session:") && payload.uid === uid,
+      )?.[1];
+    }
+    async destroy(id: string) {
+      artifacts.delete(this.model + ":" + id);
     }
     async consume(id: string) {
       const payload = artifacts.get(this.model + ":" + id);
@@ -48,6 +65,25 @@ vi.mock("./rate-limit", () => ({
   ipBucket: (kind: string) => kind + ":fixture",
 }));
 
+vi.mock("server-only", () => ({}));
+vi.mock("@supabase/ssr", () => ({
+  createServerClient: () => ({
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({ data: { family_id: "fixture-family" } }),
+        }),
+      }),
+    }),
+  }),
+}));
+vi.mock("@/entities/user/index.auth", () => ({
+  authenticateAccountClient: async () => ({ user: { id: accountId } }),
+}));
+vi.mock("@/shared/config", () => ({
+  getSupabaseConfig: () => ({ url: origin, key: "fixture" }),
+}));
+
 const claude = "https://claude.ai/api/mcp/auth_callback";
 const chatgpt = "https://chatgpt.com/connector_platform_oauth_redirect";
 const origin = "https://mcp.example.invalid";
@@ -59,22 +95,33 @@ it("keeps OAuth storage model names consistent across the Pages and App Router b
   });
 });
 
-it("discovers and stores only approved DCR callbacks and enforces registration limits", async () => {
+it("validates DCR callbacks and carries the MCP challenge through consent and token issuance", async () => {
   const jwk = generateKeyPairSync("rsa", {
     modulusLength: 2048,
   }).privateKey.export({ format: "jwk" });
+  vi.stubEnv("MCP_OAUTH_ENABLED", "true");
   vi.stubEnv("MCP_OAUTH_ORIGIN", origin);
   vi.stubEnv("MCP_OAUTH_JWKS", JSON.stringify({ keys: [jwk] }));
   vi.stubEnv("MCP_OAUTH_CLIENTS", undefined);
   vi.stubEnv("MCP_OAUTH_COOKIE_KEY", "fixture-cookie-key".repeat(3));
   const { oauthProvider, registeredClientLabel } = await import("./provider");
-  const callback = oauthProvider().callback();
+  const { mcpOAuthHandler } = await import("./handler");
+  const { oauthMcp, protectedResource } = await import("./resource");
   const mount = "/api/mcp-oauth";
   const server = createServer((req, res) => {
-    req.headers["x-forwarded-host"] = new URL(origin).host;
-    req.headers["x-forwarded-proto"] = "https";
-    Object.assign(req, { baseUrl: mount });
-    void callback(req, res);
+    req.url = mount + req.url;
+    Object.assign(req, { cookies: {} });
+    const response = Object.assign(res, {
+      status(code: number) {
+        res.statusCode = code;
+        return response;
+      },
+      json(body: object) {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify(body));
+      },
+    });
+    void mcpOAuthHandler(req as NextApiRequest, response as NextApiResponse);
   }).listen(0, "127.0.0.1");
   try {
     await once(server, "listening");
@@ -171,9 +218,24 @@ it("discovers and stores only approved DCR callbacks and enforces registration l
     ).toMatchObject({
       scopes_supported: [...supported.split(" "), writeScope],
     });
-    const newRegistration = await register([claude], {
-      scope: supported + " " + writeScope,
-    });
+    const challenge = await oauthMcp(
+      new Request(audience, {
+        method: "POST",
+        headers: { Origin: "https://claude.ai" },
+      }),
+    );
+    expect(challenge.status).toBe(401);
+    const header = challenge.headers.get("www-authenticate");
+    const metadata = await protectedResource();
+    expect(header?.match(/resource_metadata="([^"]+)"/)?.[1]).toBe(
+      origin + "/.well-known/oauth-protected-resource/api/mcp",
+    );
+    const { scopes_supported: resourceScopes } = await metadata.json();
+    expect(resourceScopes).toEqual(["kimjipsa:read", writeScope]);
+    // MCP scope selection gives the fresh challenge priority over metadata.
+    const scope =
+      header?.match(/scope="([^"]+)"/)?.[1] ?? resourceScopes.join(" ");
+    const newRegistration = await register([claude], { scope });
     expect(newRegistration.status).toBe(201);
     const { client_id: clientId, scope: storedScope } =
       await newRegistration.json();
@@ -207,21 +269,89 @@ it("discovers and stores only approved DCR callbacks and enforces registration l
     });
 
     const current = oauthProvider();
-    const client = await current.Client.find(clientId);
-    if (!client) throw new Error("Missing fixture client");
-    const accountId = "fixture-account";
-    const grant = new current.Grant({ clientId, accountId });
-    grant.addOIDCScope(supported);
-    grant.addResourceScope(audience, "kimjipsa:read " + writeScope);
-    const grantId = await grant.save();
-    const refreshId = await new current.RefreshToken({
-      client,
-      accountId,
-      grantId,
-      gty: "authorization_code",
-      resource: audience,
-      scope: supported + " " + writeScope,
-    }).save();
+    availableWrites.mockResolvedValue(["todo"]);
+    async function connect(writes: string[]) {
+      const verifier = "w".repeat(43);
+      const params = new URLSearchParams(allScopes);
+      params.set("scope", scope);
+      const cookies = new Map<string, string>();
+      async function navigate(path: string, init?: RequestInit) {
+        const response = await fetch(base + path, {
+          ...init,
+          redirect: "manual",
+          headers: {
+            cookie: [...cookies.values()].join("; "),
+            ...init?.headers,
+          },
+        });
+        for (const raw of response.headers.getSetCookie()) {
+          const cookie = raw.split(";")[0];
+          if (!cookie.endsWith("=")) cookies.set(cookie.split("=")[0], cookie);
+        }
+        return response;
+      }
+      const authorize = await navigate("/auth?" + params);
+      expect(authorize.headers.get("location")).toBe(mount + "/interaction");
+      const login = await navigate("/interaction", {
+        headers: { accept: "application/json" },
+      });
+      expect(login.status).toBe(200);
+      const loginResult = await login.json();
+      const resume = await navigate(
+        new URL(loginResult.next, origin).pathname.slice(mount.length),
+      );
+      expect(resume.headers.get("location")).toBe(mount + "/interaction");
+      const consent = await navigate("/interaction", {
+        headers: { accept: "application/json" },
+      });
+      expect(consent.status).toBe(200);
+      const details = await consent.json();
+      expect(details).toMatchObject({ client: "Claude", writes: ["todo"] });
+      const approval = await navigate("/interaction", {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ uid: details.uid, approve: true, writes }),
+      });
+      expect(approval.status).toBe(200);
+      const approved = await approval.json();
+      const finish = await navigate(
+        new URL(approved.next, origin).pathname.slice(mount.length),
+      );
+      expect(finish.status, await finish.text()).toBe(303);
+      const redirect = new URL(finish.headers.get("location") ?? "");
+      expect(redirect.origin + redirect.pathname).toBe(claude);
+      const code = redirect.searchParams.get("code");
+      expect(code).toBeTruthy();
+      const token = await fetch(base + "/token", {
+        method: "POST",
+        body: new URLSearchParams({
+          client_id: clientId,
+          grant_type: "authorization_code",
+          code: code ?? "",
+          code_verifier: verifier,
+          redirect_uri: claude,
+          resource: audience,
+        }),
+      });
+      expect(token.status).toBe(200);
+      return token.json();
+    }
+
+    const writeGrants = () =>
+      database.mock.calls.filter(([query]) =>
+        query.join("").includes("grant_writes"),
+      );
+    const readOnly = await connect([]);
+    expect(readOnly.scope).toBe("kimjipsa:read");
+    expect(writeGrants()).toHaveLength(0);
+    const connected = await connect(["todo"]);
+    expect(connected.scope).toBe("kimjipsa:read " + writeScope);
+    expect(writeGrants()).toEqual([
+      [expect.anything(), expect.any(String), ["todo"]],
+    ]);
+    expect((await current.AccessToken.find(connected.access_token))?.aud).toBe(
+      audience,
+    );
 
     function refresh(endpoint: string, token: string) {
       return fetch(endpoint + "/token", {
@@ -234,7 +364,7 @@ it("discovers and stores only approved DCR callbacks and enforces registration l
       });
     }
     availableWrites.mockResolvedValue(["todo"]);
-    const enabledRefresh = await refresh(base, refreshId);
+    const enabledRefresh = await refresh(base, connected.refresh_token);
     expect(enabledRefresh.status).toBe(200);
     const enabledToken = await enabledRefresh.json();
     expect(enabledToken.scope).toBe("kimjipsa:read " + writeScope);

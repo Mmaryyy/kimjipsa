@@ -2,7 +2,8 @@ import { Readable } from "node:stream";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mcpOAuthHandler } from "./handler";
-import { oauthMcp } from "./resource";
+import postgres from "postgres";
+import { oauthMcp, protectedResource } from "./resource";
 import { readMcpTransport } from "../mcp-read";
 
 const {
@@ -25,6 +26,7 @@ const {
 const grant = {
   addOIDCScope: vi.fn(),
   addResourceScope: vi.fn(),
+  rejectResourceScope: vi.fn(),
   save: vi.fn(async () => "fixture-grant"),
 };
 const interactionResult = vi.fn(async () => "/api/mcp-oauth/auth/fixture");
@@ -43,6 +45,7 @@ vi.mock("./provider", () => ({
     Grant: class {
       addOIDCScope = grant.addOIDCScope;
       addResourceScope = grant.addResourceScope;
+      rejectResourceScope = grant.rejectResourceScope;
       save = grant.save;
     },
   }),
@@ -93,6 +96,7 @@ vi.mock("../mcp-read", () => ({ readMcpTransport: vi.fn() }));
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.stubEnv("MCP_OAUTH_WRITE_ENABLED", "false");
   vi.spyOn(console, "warn").mockImplementation(() => {});
   requestAllowed.mockResolvedValue(true);
   registeredClientLabel.mockResolvedValue("Claude");
@@ -157,11 +161,65 @@ describe("MCP OAuth resource", () => {
       );
       expect(await response.text()).toBe("");
       expect(find).not.toHaveBeenCalled();
+      expect(database).not.toHaveBeenCalled();
       expect(vi.mocked(console.warn).mock.calls).toEqual([
         ["mcp_oauth_denied " + reason],
       ]);
     },
   );
+
+  it.each([
+    { domains: [] },
+    { domains: ["todo"] },
+    { domains: ["shopping"] },
+    { domains: ["todo", "shopping"] },
+  ])(
+    "advertises exactly the active write domains on a fresh challenge (%j)",
+    async ({ domains }) => {
+      vi.stubEnv("MCP_OAUTH_WRITE_ENABLED", "true");
+      database.mockResolvedValue([{ domains }]);
+      const response = await oauthMcp(new Request(resource));
+      const scopes = [
+        "kimjipsa:read",
+        ...domains.map((domain) => `kimjipsa:${domain}:write`),
+      ];
+      expect(response.status).toBe(401);
+      expect(response.headers.get("www-authenticate")).toContain(
+        `scope="${scopes.join(" ")}"`,
+      );
+      expect(await (await protectedResource()).json()).toMatchObject({
+        scopes_supported: scopes,
+      });
+      expect(find).not.toHaveBeenCalled();
+    },
+  );
+
+  it("challenges for read when the write SQL is absent", async () => {
+    vi.stubEnv("MCP_OAUTH_WRITE_ENABLED", "true");
+    database.mockRejectedValueOnce(
+      Object.setPrototypeOf(
+        Object.assign(new Error("fixture missing"), { code: "42883" }),
+        postgres.PostgresError.prototype,
+      ),
+    );
+    database.mockResolvedValueOnce([{ missing: true }]);
+    const response = await oauthMcp(new Request(resource));
+    expect(response.status).toBe(401);
+    expect(response.headers.get("www-authenticate")).toContain(
+      'scope="kimjipsa:read"',
+    );
+    expect(database).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns an empty 503 when active write scopes cannot be read", async () => {
+    vi.stubEnv("MCP_OAUTH_WRITE_ENABLED", "true");
+    database.mockRejectedValue(new Error("fixture-sensitive-db-data"));
+    const response = await oauthMcp(new Request(resource));
+    expect(response.status).toBe(503);
+    expect(response.headers.has("www-authenticate")).toBe(false);
+    expect(await response.text()).toBe("");
+    expect(console.warn).not.toHaveBeenCalled();
+  });
 
   it.each([
     [undefined, "token_unavailable"],
@@ -173,9 +231,13 @@ describe("MCP OAuth resource", () => {
     find.mockResolvedValueOnce(
       override && { ...(await find.getMockImplementation()?.()), ...override },
     );
-    expect((await oauthMcp(new Request(resource, { headers }))).status).toBe(
-      401,
+    vi.stubEnv("MCP_OAUTH_WRITE_ENABLED", "true");
+    const response = await oauthMcp(new Request(resource, { headers }));
+    expect(response.status).toBe(401);
+    expect(response.headers.get("www-authenticate")).toContain(
+      'scope="kimjipsa:read"',
     );
+    expect(database).not.toHaveBeenCalled();
     expect(readPage).not.toHaveBeenCalled();
     expect(vi.mocked(console.warn).mock.calls).toEqual([
       ["mcp_oauth_denied " + reason],
