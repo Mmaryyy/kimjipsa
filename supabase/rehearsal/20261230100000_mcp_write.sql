@@ -7,6 +7,7 @@ declare
   confirmation regprocedure;
   proposal regprocedure;
   role_name text;
+  ddl_role_setting text := current_setting('role');
   actor uuid := gen_random_uuid();
   partner uuid := gen_random_uuid();
   outsider uuid := gen_random_uuid();
@@ -766,9 +767,18 @@ grant execute on function public.mcp_write_confirmation(uuid,text,text) to authe
     end case;
   end loop;
 
+  -- The existing read RPC belongs to the reader role and grants EXECUTE to the OAuth login.
+  -- The final rollback also removes any SET-only membership granted for this test.
+  if not pg_has_role(session_user, 'kimjipsa_mcp_oauth', 'SET') then
+    grant kimjipsa_mcp_oauth to current_user with inherit false, set true;
+  end if;
+
   update mcp_oauth_private.connections set requests = 59, window_started_at = date_trunc('minute', statement_timestamp())
     where id = connection_key;
-  if (mcp_oauth_private.list_todos(connection_key, actor, 20, null)->>'status') is distinct from 'ok' then
+  set local role kimjipsa_mcp_oauth;
+  result := mcp_oauth_private.list_todos(connection_key, actor, 20, null);
+  perform set_config('role', ddl_role_setting, true);
+  if result->>'status' is distinct from 'ok' then
     raise exception 'REHEARSAL_READ_RATE_LIMIT'; end if;
   if (mcp_oauth_private.find_write_targets(connection_key, actor, 'fixture-client', 'todo', '', null)->>'status') is distinct from 'limited'
     or (mcp_oauth_private.request_write(connection_key, actor, 'fixture-client', 'todo', 'status', previous, '{}')->>'status') is distinct from 'limited'
@@ -781,9 +791,12 @@ grant execute on function public.mcp_write_confirmation(uuid,text,text) to authe
   preview := public.mcp_write_confirmation(previous);
   if preview->>'proof' is null then raise exception 'REHEARSAL_DISABLED_FIXTURE'; end if;
   update mcp_oauth_private.write_domains set enabled = false;
+  set local role kimjipsa_mcp_oauth;
+  result := mcp_oauth_private.list_todos(connection_key, actor, 20, null);
+  perform set_config('role', ddl_role_setting, true);
   if public.mcp_write_confirmation(previous, preview->>'proof', 'approve') is not null
     or mcp_oauth_private.find_write_targets(connection_key, actor, 'fixture-client', 'todo', '', null) is not null
-    or (mcp_oauth_private.list_todos(connection_key, actor, 20, null)->>'status') is distinct from 'ok'
+    or result->>'status' is distinct from 'ok'
     or exists (select 1 from public.todos where family_id = home and title = 'fixture disabled approval') then
     raise exception 'REHEARSAL_DISABLED_DOMAIN_MUST_PRESERVE_READ_ONLY';
   end if;
