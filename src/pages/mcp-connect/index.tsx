@@ -100,7 +100,6 @@ export function McpConnectionsPage({ url }: { url: string }) {
   const [message, setMessage] = useState("");
   const [target, setTarget] = useState<Connection>();
   const [pending, setPending] = useState(false);
-  const command = `claude mcp add --transport http kimjipsa ${url}`;
   useEffect(() => {
     const controller = new AbortController();
     void fetch(api + "/connections", { signal: controller.signal })
@@ -148,19 +147,18 @@ export function McpConnectionsPage({ url }: { url: string }) {
       <Text as="h1">MCP 연결 방법</Text>
       <Text as="h2">Claude</Text>
       <Text>
-        커넥터에서 사용자 지정 원격 커넥터를 추가하고 OAuth에서 직접 등록한
-        클라이언트를 선택한 뒤 관리자에게 받은 값을 입력하세요.
+        커넥터에서 사용자 지정 원격 커넥터를 추가하고 아래 주소를 붙여넣으세요.
+        OAuth에서 자동 등록(DCR)을 선택하고 연결을 누르세요.
       </Text>
       <Text as="h2">ChatGPT</Text>
       <Text>
-        플러그인에서 사용자 지정 MCP 서버를 추가하고 OAuth에 관리자에게 받은
-        클라이언트 정보를 입력하세요.
+        ChatGPT 웹의 플러그인에서 사용자 지정 MCP 서버를 추가하고 아래 주소를
+        붙여넣으세요. OAuth와 자동 등록(DCR)을 선택하고 Client ID와 Secret은
+        비워 두세요.
       </Text>
+      <Text>연결할 때 김집사에 로그인하고 조회를 허용하세요.</Text>
       <Text>{url}</Text>
       <Button onClick={() => void copy(url)}>주소 복사</Button>
-      <Text as="h2">Claude Code</Text>
-      <Text>{command}</Text>
-      <Button onClick={() => void copy(command)}>명령 복사</Button>
       <Text role="status">{message}</Text>
       {connections.map((connection) => (
         <div

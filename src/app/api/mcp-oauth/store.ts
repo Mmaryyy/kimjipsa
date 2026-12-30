@@ -135,6 +135,11 @@ function unseal(payload: Buffer, context: string): AdapterPayload {
 export class OAuthAdapter {
   constructor(private model: string) {}
   async upsert(id: string, payload: AdapterPayload, ttl?: number) {
+    if (this.model === "Client") {
+      await database()`delete from mcp_oauth_private.artifacts
+        where model = 'Client' and expires_at <= now()`;
+      ttl = 2 * connectionLifetime;
+    }
     const key = digest(id);
     const data = seal(payload, this.model + ":" + key);
     await database()`insert into mcp_oauth_private.artifacts

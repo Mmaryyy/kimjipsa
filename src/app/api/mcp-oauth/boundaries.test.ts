@@ -13,13 +13,29 @@ const { find, interactionDetails, requestAllowed, readPage, database, revoke } =
     database: vi.fn(),
     revoke: vi.fn(),
   }));
+const grant = {
+  addOIDCScope: vi.fn(),
+  addResourceScope: vi.fn(),
+  save: vi.fn(async () => "fixture-grant"),
+};
+const interactionResult = vi.fn(async () => "/api/mcp-oauth/auth/fixture");
 const origin = "https://mcp.example.invalid";
 const resource = origin + "/api/mcp";
 const actor = "fixture-actor";
 
 vi.mock("server-only", () => ({}));
 vi.mock("./provider", () => ({
-  oauthProvider: () => ({ AccessToken: { find }, interactionDetails }),
+  registeredClientLabel: async () => "Claude",
+  oauthProvider: () => ({
+    AccessToken: { find },
+    interactionDetails,
+    interactionResult,
+    Grant: class {
+      addOIDCScope = grant.addOIDCScope;
+      addResourceScope = grant.addResourceScope;
+      save = grant.save;
+    },
+  }),
   resourceUrl: () => resource,
 }));
 vi.mock("./rate-limit", () => ({
@@ -153,6 +169,45 @@ function apiResponse() {
 }
 
 describe("MCP OAuth interaction and revocation", () => {
+  it("records the approved read scope on both sides of the consent check", async () => {
+    const details = {
+      uid: "fixture",
+      session: { accountId: actor },
+      prompt: { name: "consent" },
+      params: { client_id: "fixture", scope: "kimjipsa:read offline_access" },
+    };
+    interactionDetails.mockResolvedValue(details);
+    grant.save.mockResolvedValue("fixture-grant");
+    interactionResult.mockResolvedValue("/api/mcp-oauth/auth/fixture");
+    const { res, response } = apiResponse();
+    await mcpOAuthHandler(
+      apiRequest(
+        "interaction",
+        "POST",
+        origin,
+        '{"uid":"fixture","approve":true}',
+      ),
+      response,
+    );
+    expect(grant.addResourceScope).toHaveBeenCalledWith(
+      resource,
+      "kimjipsa:read",
+    );
+    expect(grant.addOIDCScope.mock.calls).toEqual([
+      ["kimjipsa:read"],
+      ["offline_access"],
+    ]);
+    expect(interactionResult).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      { consent: { grantId: "fixture-grant" } },
+      { mergeWithLastSubmission: true },
+    );
+    expect(res.json).toHaveBeenCalledWith({
+      next: "/api/mcp-oauth/auth/fixture",
+    });
+  });
+
   it("rejects a different OAuth session user", async () => {
     interactionDetails.mockResolvedValueOnce({
       session: { accountId: "another-user" },

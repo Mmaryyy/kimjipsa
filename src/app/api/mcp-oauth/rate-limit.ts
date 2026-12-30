@@ -18,15 +18,16 @@ export async function requestAllowed(
   bucket: string,
   maximum: number,
   checkOnly = false,
+  window: "minute" | "day" = "minute",
 ) {
   const sql = database();
   if (checkOnly) {
     const [limited] = await sql`select 1 from mcp_oauth_private.request_limits
-      where kind = ${bucket} and window_started_at = date_trunc('minute', now()) and requests >= ${maximum}`;
+      where kind = ${bucket} and window_started_at = date_trunc(${window}::text, now()) and requests >= ${maximum}`;
     return !limited;
   }
   const [row] = await sql`insert into mcp_oauth_private.request_limits
-    (kind, window_started_at, requests) values (${bucket}, date_trunc('minute', now()), 1)
+    (kind, window_started_at, requests) values (${bucket}, date_trunc(${window}::text, now()), 1)
     on conflict (kind) do update set window_started_at = excluded.window_started_at,
       requests = case when request_limits.window_started_at < excluded.window_started_at
         then 1 else request_limits.requests + 1 end

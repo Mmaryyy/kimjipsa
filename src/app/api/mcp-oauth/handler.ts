@@ -5,7 +5,7 @@ import { ApiError, type Database } from "@/shared/api";
 import { getSupabaseConfig } from "@/shared/config";
 import { z } from "zod";
 import { ipBucket, requestAllowed } from "./rate-limit";
-import { oauthClients, oauthProvider, resourceUrl } from "./provider";
+import { oauthProvider, registeredClientLabel, resourceUrl } from "./provider";
 import {
   atomic,
   database,
@@ -90,10 +90,9 @@ async function interaction(req: NextApiRequest, res: NextApiResponse) {
     (details.session?.accountId && details.session.accountId !== identity.id)
   )
     return res.status(403).end();
-  const client = oauthClients().find(
-    (entry) => entry.client_id === details.params.client_id,
-  );
-  if (!client) return res.status(403).end();
+  const clientId = details.params.client_id;
+  const label = await registeredClientLabel(clientId);
+  if (typeof clientId !== "string" || !label) return res.status(403).end();
   if (req.method === "GET") {
     if (details.prompt.name === "login") {
       const next = await atomic(async () => {
@@ -110,7 +109,7 @@ async function interaction(req: NextApiRequest, res: NextApiResponse) {
     }
     return res.json({
       uid: details.uid,
-      client: client.client_name,
+      client: label,
       account: identity.label,
       requestedAt: details.iat ? details.iat * 1000 : null,
     });
@@ -139,14 +138,17 @@ async function interaction(req: NextApiRequest, res: NextApiResponse) {
       return null;
     const grant = new provider.Grant({
       accountId: identity.id,
-      clientId: client.client_id,
+      clientId: clientId,
     });
     grant.addResourceScope(resourceUrl(), readScope);
-    if (String(refreshed.params.scope).split(" ").includes("offline_access"))
-      grant.addOIDCScope("offline_access");
+    // oidc-provider checks requested server scopes separately from resource scopes.
+    const scopes = String(refreshed.params.scope).split(" ");
+    for (const scope of [readScope, "offline_access"]) {
+      if (scopes.includes(scope)) grant.addOIDCScope(scope);
+    }
     const grantId = await grant.save();
     await database()`insert into mcp_oauth_private.connections (id, user_id, family_id, client_id)
-      values (${grantId}, ${identity.id}, ${identity.family}, ${client.client_id})`;
+      values (${grantId}, ${identity.id}, ${identity.family}, ${clientId})`;
     return provider.interactionResult(
       req,
       res,
@@ -166,13 +168,13 @@ async function connections(req: NextApiRequest, res: NextApiResponse) {
       await database()`select id, client_id, approved_at from mcp_oauth_private.connections
       where user_id = ${identity.id} and revoked_at is null and expires_at > now()`;
     return res.json(
-      grants.map((grant) => ({
-        id: grant.id,
-        client:
-          oauthClients().find((item) => item.client_id === grant.client_id)
-            ?.client_name ?? "연결",
-        approvedAt: grant.approved_at,
-      })),
+      await Promise.all(
+        grants.map(async (grant) => ({
+          id: grant.id,
+          client: (await registeredClientLabel(grant.client_id)) ?? "연결",
+          approvedAt: grant.approved_at,
+        })),
+      ),
     );
   }
   const { grant } = grantInput.parse(await jsonBody(req));
@@ -242,11 +244,13 @@ export async function mcpOAuthHandler(
       if (url.pathname === interactionPath) return await interaction(req, res);
       return await connections(req, res);
     }
+    if (path === "/reg" && req.method !== "POST") return res.status(405).end();
     if (
       ![
         "/auth",
         "/auth/resume",
         "/token",
+        "/reg",
         "/jwks",
         "/.well-known/oauth-authorization-server",
       ].includes(path) &&

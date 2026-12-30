@@ -27,28 +27,86 @@ const clientSettings = z.object({
   redirect_uri: z.string().url(),
 });
 const clientsSchema = z.object({
-  claude: clientSettings,
-  chatgpt: clientSettings,
+  claude: clientSettings.optional(),
+  chatgpt: clientSettings.optional(),
 });
+const claudeRedirect = "https://claude.ai/api/mcp/auth_callback";
+const chatgptRedirect = "https://chatgpt.com/connector_platform_oauth_redirect";
+const fixedChatgptRedirect =
+  /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]+$/;
+const clientScope = readScope + " offline_access";
+const registrationPath = "/reg";
 export const resourceUrl = () => oauthOrigin() + "/api/mcp";
 let provider: Provider | undefined;
 
-export function oauthClients() {
+export function clientLabel(redirect: string | undefined, fixed = false) {
+  if (redirect === claudeRedirect) return "Claude";
+  if (
+    redirect === chatgptRedirect ||
+    (fixed && redirect && fixedChatgptRedirect.test(redirect))
+  )
+    return "ChatGPT";
+}
+
+function oauthClients(): ClientMetadata[] {
   const { claude, chatgpt } = clientsSchema.parse(
     JSON.parse(process.env.MCP_OAUTH_CLIENTS ?? "{}"),
   );
   if (
-    claude.client_id === chatgpt.client_id ||
-    claude.redirect_uri !== "https://claude.ai/api/mcp/auth_callback" ||
-    !/^https:\/\/chatgpt\.com\/(?:connector_platform_oauth_redirect|connector\/oauth\/[A-Za-z0-9_-]+)$/.test(
-      chatgpt.redirect_uri,
-    )
+    (claude && clientLabel(claude.redirect_uri) !== "Claude") ||
+    (chatgpt && clientLabel(chatgpt.redirect_uri, true) !== "ChatGPT") ||
+    (claude && chatgpt && claude.client_id === chatgpt.client_id)
   )
     throw new Error("Invalid MCP OAuth client settings");
-  return [
-    { ...claude, client_name: "Claude" },
-    { ...chatgpt, client_name: "ChatGPT" },
-  ];
+  return [claude, chatgpt].flatMap((client) =>
+    client
+      ? [
+          {
+            client_id: client.client_id,
+            client_secret: client.client_secret,
+            redirect_uris: [client.redirect_uri],
+            token_endpoint_auth_method: client.client_secret
+              ? (client.client_secret_method ?? "client_secret_basic")
+              : "none",
+            response_types: ["code"],
+            grant_types: ["authorization_code", "refresh_token"],
+            scope: clientScope,
+          },
+        ]
+      : [],
+  );
+}
+
+const registrationMetadata = z.object({
+  redirect_uris: z.tuple([z.enum([claudeRedirect, chatgptRedirect])]),
+  application_type: z.literal("web").optional(),
+  response_types: z.tuple([z.literal("code")]),
+  grant_types: z
+    .array(z.enum(["authorization_code", "refresh_token"]))
+    .max(2)
+    .refine((grants) => grants.includes("authorization_code")),
+  token_endpoint_auth_method: z.enum([
+    "none",
+    "client_secret_basic",
+    "client_secret_post",
+  ]),
+  scope: z
+    .string()
+    .refine((value) =>
+      value
+        .split(/ +/)
+        .every((scope) => scope === readScope || scope === "offline_access"),
+    )
+    .optional(),
+});
+
+export async function registeredClientLabel(clientId: unknown) {
+  if (typeof clientId !== "string") return undefined;
+  const redirectUris = (await oauthProvider().Client.find(clientId))
+    ?.redirectUris;
+  if (redirectUris?.length !== 1) return undefined;
+  // The provider can only load a per-app callback from a fixed registration.
+  return clientLabel(redirectUris[0], true);
 }
 
 export function oauthProvider() {
@@ -59,23 +117,39 @@ export function oauthProvider() {
   ) as Configuration["jwks"];
   if (!keys?.keys.length || keys.keys.some((key) => !("d" in key)))
     throw new Error("Missing MCP OAuth signing keys");
-  const clients: ClientMetadata[] = oauthClients().map((client) => ({
-    client_id: client.client_id,
-    client_secret: client.client_secret,
-    client_name: client.client_name,
-    redirect_uris: [client.redirect_uri],
-    token_endpoint_auth_method: client.client_secret
-      ? (client.client_secret_method ?? "client_secret_basic")
-      : "none",
-    response_types: ["code"],
-    grant_types: ["authorization_code", "refresh_token"],
-    scope: readScope + " offline_access",
-  }));
-
   const issuer = new Provider(oauthOrigin() + oauthMount, {
     adapter: OAuthAdapter,
     jwks: keys,
-    clients,
+    clients: oauthClients(),
+    routes: { registration: registrationPath },
+    extraClientMetadata: {
+      properties: ["redirect_uris"],
+      validator(ctx, _key, _value, metadata) {
+        if (ctx?.oidc.route !== "registration") return;
+        const parsed = registrationMetadata.safeParse(metadata);
+        if (!parsed.success)
+          throw new errors.InvalidClientMetadata(
+            "Unsupported MCP client metadata",
+          );
+        const {
+          client_id,
+          client_id_issued_at,
+          client_secret,
+          client_secret_expires_at,
+        } = metadata;
+        // Only retain policy-controlled metadata and provider-issued credentials.
+        for (const key of Object.keys(metadata)) delete metadata[key];
+        Object.assign(metadata, parsed.data, {
+          client_id,
+          client_id_issued_at,
+          client_secret,
+          client_secret_expires_at,
+          client_name: clientLabel(parsed.data.redirect_uris[0]),
+          scope: clientScope,
+          grant_types: ["authorization_code", "refresh_token"],
+        });
+      },
+    },
     cookies: {
       keys: [cookieKey],
       short: { signed: true, secure: true, sameSite: "lax" },
@@ -98,7 +172,8 @@ export function oauthProvider() {
       devInteractions: { enabled: false },
       userinfo: { enabled: false },
       rpInitiatedLogout: { enabled: false },
-      registration: { enabled: false },
+      registration: { enabled: true, issueRegistrationAccessToken: false },
+      registrationManagement: { enabled: false },
       clientIdMetadataDocument: { enabled: false },
       resourceIndicators: {
         enabled: true,
@@ -140,6 +215,15 @@ export function oauthProvider() {
     ) {
       tooManyRequests();
       return;
+    }
+    if (ctx.path === registrationPath && ctx.method === "POST") {
+      if (
+        !(await requestAllowed(ipBucket("registration", forwarded), 6)) ||
+        !(await requestAllowed("registration:daily", 30, false, "day"))
+      ) {
+        tooManyRequests();
+        return;
+      }
     }
     if (ctx.path === "/token" && ctx.method === "POST") {
       const failureBucket = ipBucket("token-failure", forwarded);
