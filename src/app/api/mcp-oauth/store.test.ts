@@ -44,3 +44,29 @@ it.each(["AuthorizationCode", "RefreshToken"])(
     ]);
   },
 );
+
+it("repairs stored write registration metadata without changing the expiry or grant", async () => {
+  const adapter = new OAuthAdapter("Client");
+  const id = "fixture-dcr-client";
+  sql.mockResolvedValue([]);
+  await adapter.upsert(id, {
+    scope: "kimjipsa:read offline_access kimjipsa:todo:write",
+  });
+  const [, , key, data] = sql.mock.calls[1];
+  sql
+    .mockReturnValueOnce("fixture selector")
+    .mockResolvedValueOnce([{ id: key, data, consumed_at: null }]);
+  await expect(adapter.find(id)).resolves.toMatchObject({
+    scope: "kimjipsa:read offline_access",
+  });
+  const [update, repaired] = sql.mock.calls[4];
+  expect(update.join("")).toContain("and data =");
+  expect(update.join("")).not.toContain("expires_at");
+  sql
+    .mockReturnValueOnce("fixture selector")
+    .mockResolvedValueOnce([{ id: key, data: repaired, consumed_at: null }]);
+  await expect(adapter.find(id)).resolves.toMatchObject({
+    scope: "kimjipsa:read offline_access",
+  });
+  expect(sql).toHaveBeenCalledTimes(7);
+});

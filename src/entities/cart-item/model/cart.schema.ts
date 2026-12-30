@@ -41,7 +41,7 @@ export const restockEntrySchema = z.object({
   expires_on: z.iso.date().nullable(),
 });
 const checkoutId = z.uuid().transform((id) => id.toLowerCase());
-const checkoutEntrySchema = z.union([
+export const checkoutEntrySchema = z.union([
   restockEntrySchema.strict().extend({
     id: checkoutId,
     unit_id: checkoutId,
@@ -70,6 +70,9 @@ export const frequentOverrideSchema = cartInputSchema
     hidden: z.boolean(),
   });
 export type FrequentOverride = z.infer<typeof frequentOverrideSchema>;
+export const cartDuplicateSchema = z
+  .enum(["ask", "merge", "separate"])
+  .default("ask");
 export const cartCommandSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("save-frequent"),
@@ -80,7 +83,7 @@ export const cartCommandSchema = z.discriminatedUnion("action", [
     action: z.literal("add"),
     autoCategory: z.boolean().optional(),
     item: cartInputSchema,
-    duplicate: z.enum(["ask", "merge", "separate"]).default("ask"),
+    duplicate: cartDuplicateSchema,
   }),
   z.object({ action: z.literal("save"), id: z.uuid(), item: cartInputSchema }),
   z.object({ action: z.literal("check"), id: z.uuid(), checked: z.boolean() }),

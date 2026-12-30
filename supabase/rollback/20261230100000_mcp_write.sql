@@ -1,0 +1,20 @@
+-- 긴급 차단본을 적용하고 기존 OAuth 읽기와 일반 앱을 확인한 뒤 실행합니다.
+begin;
+set local lock_timeout = '3s';
+set local statement_timeout = '15s';
+select cron.unschedule('kimjipsa-mcp-write-cleanup');
+drop function public.mcp_write_confirmation(uuid,text,text);
+drop function mcp_oauth_private.request_write(text,uuid,text,text,text,uuid,jsonb);
+drop function mcp_oauth_private.write_snapshot(uuid,uuid,text,jsonb);
+drop function mcp_oauth_private.write_lock(uuid,text);
+drop function mcp_oauth_private.find_write_targets(text,uuid,text,text,text,text);
+drop function mcp_oauth_private.take_write_budget(text);
+drop function mcp_oauth_private.write_targets(text,uuid,uuid,text);
+drop function mcp_oauth_private.write_ref(text,text,uuid);
+drop function mcp_oauth_private.write_access(text,uuid,text,text);
+drop function mcp_oauth_private.grant_writes(text,text[]);
+drop function mcp_oauth_private.available_writes();
+drop table mcp_oauth_private.write_proposals;
+drop table mcp_oauth_private.write_grants;
+drop table mcp_oauth_private.write_domains;
+commit;

@@ -574,6 +574,10 @@ export type Database<
     };
     Views: { [_ in never]: never };
     Functions: {
+      mcp_write_confirmation: {
+        Args: { reference: string; proof?: string; decision?: string };
+        Returns: Json;
+      };
       mcp_list_todos: {
         Args: { secret: string; page_size?: number; after_id?: string };
         Returns: Json;

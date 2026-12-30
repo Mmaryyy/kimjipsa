@@ -1,2 +1,7 @@
 export { listCart, writeCart } from "./api/server";
-export { cartCommandSchema, cartInputSchema } from "./model/cart.schema";
+export {
+  cartCommandSchema,
+  cartDuplicateSchema,
+  cartInputSchema,
+  checkoutEntrySchema,
+} from "./model/cart.schema";

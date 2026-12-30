@@ -94,6 +94,13 @@ export async function atomic<T>(work: () => Promise<T>): Promise<T> {
   return result as T;
 }
 
+export async function withDatabaseSavepoint<T>(work: () => Promise<T>) {
+  const transaction = current.getStore();
+  return transaction
+    ? transaction.savepoint((savepoint) => current.run(savepoint, work))
+    : work();
+}
+
 function encryptionKey() {
   const key = Buffer.from(required("MCP_OAUTH_STORAGE_KEY"), "base64");
   if (key.length !== 32) throw new Error("Invalid MCP OAuth storage key");
@@ -158,7 +165,20 @@ export class OAuthAdapter {
       select id, data, consumed_at from mcp_oauth_private.artifacts
       where model = ${this.model} and ${selector} and expires_at > now() limit 1`;
     if (!row) return undefined;
-    const payload = unseal(row.data, this.model + ":" + row.id);
+    const context = this.model + ":" + row.id;
+    const payload = unseal(row.data, context);
+    if (this.model === "Client" && typeof payload.scope === "string") {
+      // Persist the read-only registration shape so an older deployment can load it.
+      const scope = payload.scope
+        .split(/ +/)
+        .filter((value) => value === readScope || value === "offline_access")
+        .join(" ");
+      if (scope !== payload.scope) {
+        payload.scope = scope;
+        await sql`update mcp_oauth_private.artifacts set data = ${seal(payload, context)}
+          where model = 'Client' and id = ${row.id} and data = ${row.data}`;
+      }
+    }
     if (this.model === "AuthorizationCode" || this.model === "RefreshToken") {
       if (
         !payload.grantId ||

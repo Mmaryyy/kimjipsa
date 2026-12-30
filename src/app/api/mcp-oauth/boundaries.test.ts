@@ -64,6 +64,7 @@ vi.mock("./store", () => ({
   database: () => database,
   readPage,
   atomic: (run: () => Promise<unknown>) => run(),
+  withDatabaseSavepoint: (run: () => Promise<unknown>) => run(),
   OAuthAdapter: class {
     revokeByGrantId = revoke;
   },
@@ -106,7 +107,10 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
 describe("MCP OAuth resource", () => {
   const headers = {
@@ -278,6 +282,47 @@ describe("MCP OAuth interaction and revocation", () => {
       next: "/api/mcp-oauth/auth/fixture",
     });
   });
+
+  it.each([{ domains: [] }, { domains: ["todo"] }])(
+    "grants read when other requested write domains are disabled (%j)",
+    async ({ domains }) => {
+      vi.stubEnv("MCP_OAUTH_WRITE_ENABLED", "true");
+      interactionDetails.mockResolvedValue({
+        uid: "fixture",
+        session: { accountId: actor },
+        prompt: { name: "consent" },
+        params: {
+          client_id: "fixture",
+          scope:
+            "kimjipsa:read offline_access kimjipsa:todo:write kimjipsa:shopping:write",
+        },
+      });
+      database.mockResolvedValue([{ user_id: actor, domains }]);
+      const { res, response } = apiResponse();
+      await mcpOAuthHandler(
+        apiRequest(
+          "interaction",
+          "POST",
+          origin,
+          JSON.stringify({
+            uid: "fixture",
+            approve: true,
+            writes: ["todo", "shopping"],
+          }),
+        ),
+        response,
+      );
+      expect(res.json).toHaveBeenCalled();
+      expect(grant.addResourceScope).toHaveBeenCalledWith(
+        resource,
+        domains.length ? "kimjipsa:read kimjipsa:todo:write" : "kimjipsa:read",
+      );
+      expect(grant.addOIDCScope.mock.calls).toEqual([
+        ["kimjipsa:read"],
+        ["offline_access"],
+      ]);
+    },
+  );
 
   it("rejects a different OAuth session user", async () => {
     interactionDetails.mockResolvedValueOnce({
