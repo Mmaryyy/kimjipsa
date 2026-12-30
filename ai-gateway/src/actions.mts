@@ -22,23 +22,36 @@ export function withSnapshotChecks(
     )
       revisions[id] = item.revision;
   }
-  const taskRevisions: Record<string, string> = {};
+  const projectRevisions: Record<string, string> = {};
   for (const snapshot of context.projectSnapshots ?? []) {
-    if (!("tasks" in snapshot)) continue;
-    for (const task of snapshot.tasks) {
-      if (/^[a-f0-9]{32}$/.test(task.revision))
-        taskRevisions[task.id] = task.revision;
+    if (!("project" in snapshot)) continue;
+    for (const [targetType, items] of [
+      ["project", [snapshot.project]],
+      ["milestone", snapshot.milestones ?? []],
+      ["task", snapshot.tasks],
+    ] as const) {
+      for (const item of items) {
+        if (
+          typeof item.revision === "string" &&
+          /^[a-f0-9]{32}$/.test(item.revision)
+        )
+          projectRevisions[`${snapshot.project.id}:${targetType}:${item.id}`] =
+            item.revision;
+      }
     }
   }
   return actions.map((action) => {
     if (action.domain !== "project") return { ...action, expected: revisions };
     const id = action.payload.id;
+    const targetType =
+      action.payload.action === "set_dates"
+        ? action.payload.targetType
+        : "task";
+    const revision =
+      projectRevisions[`${action.payload.projectId}:${targetType}:${id}`];
     return {
       ...action,
-      expected:
-        typeof id === "string" && taskRevisions[id]
-          ? { [id]: taskRevisions[id] }
-          : {},
+      expected: typeof id === "string" && revision ? { [id]: revision } : {},
     };
   });
 }

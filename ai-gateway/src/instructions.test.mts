@@ -30,10 +30,32 @@ describe("BOT-07/08 INV-11 CART-11 worker contract", () => {
     );
     expect(instructions).toContain(
       "these supported tasks in Korean: 일정 등록·수정·삭제·조회, 재고 확인과 수량 변경, 장바구니 담기·체크·삭제, " +
-        "프로젝트 조회·할 일 추가와 완료·지출 기록.",
+        "프로젝트 조회·날짜 수정·할 일 추가와 완료·지출 기록.",
     );
     expect(instructions).toContain(
       "For an explicit web search request return kind=search",
+    );
+  });
+  it("PRJ-14 기존 프로젝트·주요 일정·할 일 날짜 수정을 확인 제안으로 보내요", () => {
+    expect(instructions).toContain('action:"set_dates"');
+    expect(instructions).toContain('targetType:"project"|"milestone"|"task"');
+    expect(instructions).toContain(
+      "Use the exact target from a current project detail snapshot",
+    );
+    expect(instructions).toContain(
+      "Never add a duplicate task as a substitute for editing",
+    );
+    expect(instructions).toContain(
+      "Leave unspecified dates and all other fields unchanged",
+    );
+    expect(instructions).toContain(
+      "For a single-day milestone with equal starts_on and ends_on, move both together",
+    );
+    expect(instructions).toContain(
+      "Do not silently move a linked calendar event",
+    );
+    expect(instructions).not.toContain(
+      "Existing project/task date edits are not supported",
     );
   });
   it("requires one confirmation for all mutations, including direct requests", () => {

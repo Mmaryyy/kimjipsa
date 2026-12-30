@@ -20,6 +20,7 @@ import { cn } from "@/shared/lib";
 import { Button, Input, QuantityStepper, Select, Text } from "@/shared/ui";
 import { DateTimeInput } from "@/shared/ui/date-time-input";
 import { chatProposalChoiceStyles } from "./chat-panel.variants";
+import ChatProjectProposalDates from "./ProjectDates";
 
 type Fields = AgentAction["payload"];
 type Value = Fields[string];
@@ -551,10 +552,21 @@ const ChatProposalForm = ({
           const nestedKey = action.domain === "event" ? "event" : "item";
           const nested = objectFields(action.payload[nestedKey]);
           if (action.domain === "project") {
+            const dates =
+              action.payload.action === "set_dates"
+                ? objectFields(action.payload.dates)
+                : null;
             return (
               <fieldset key={index} className="min-w-0 space-y-3">
                 <legend className="mb-2 text-label">{action.label}</legend>
-                {nested ? (
+                {dates ? (
+                  <ChatProjectProposalDates
+                    dates={dates}
+                    onChange={(next) =>
+                      update(index, { ...action.payload, dates: next })
+                    }
+                  />
+                ) : nested ? (
                   <ProjectProposalFields
                     payload={action.payload}
                     fields={nested}

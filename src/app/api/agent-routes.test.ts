@@ -76,6 +76,41 @@ it("PRJ-14 SCN-PRJ-5 할 일 완료는 확인 제안으로만 RPC에 전달해�
     }),
   );
 });
+it.each(["project", "milestone", "task"])(
+  "PRJ-14 %s 날짜 수정도 확인 제안으로만 저장해요",
+  async (targetType) => {
+    const proposedActions = [
+      {
+        domain: "project",
+        label: "날짜 변경",
+        payload: {
+          action: "set_dates",
+          projectId: jobId,
+          targetType,
+          id: targetType === "project" ? jobId : leaseToken,
+          dates: { starts_on: "2027-03-27" },
+        },
+      },
+    ];
+    expect(
+      (await agentCompletePOST(request("actions", proposedActions))).status,
+    ).toBe(400);
+    expect(agentRequest).not.toHaveBeenCalled();
+    expect(
+      (await agentCompletePOST(request("action_proposal", proposedActions)))
+        .status,
+    ).toBe(200);
+    expect(agentRequest).toHaveBeenCalledWith(
+      expect.any(Request),
+      "complete",
+      expect.objectContaining({
+        kind: "action_proposal",
+        actions: [expect.objectContaining(proposedActions[0])],
+      }),
+    );
+  },
+);
+
 describe("BOT-07/08 SCN-BOT-5 대화 완료 경계", () => {
   it.each(["actions", "add", "proposal"])(
     "%s로 확인 절차를 우회할 수 없어요",

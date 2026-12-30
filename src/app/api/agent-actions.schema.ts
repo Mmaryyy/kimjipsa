@@ -61,7 +61,60 @@ const eventCommand = z.object({
     };
   }, eventSchema),
 });
+const projectDateFields = {
+  project: ["starts_on", "target_on"],
+  milestone: ["starts_on", "ends_on"],
+  task: ["starts_on", "due_on"],
+} as const;
+const optionalDate = z.iso.date().nullable().optional();
+const projectDateCommand = z
+  .strictObject({
+    action: z.literal("set_dates"),
+    projectId: z.uuid(),
+    targetType: z.enum(["project", "milestone", "task"]),
+    id: z.uuid(),
+    dates: z.strictObject({
+      starts_on: optionalDate,
+      target_on: optionalDate,
+      ends_on: optionalDate,
+      due_on: optionalDate,
+    }),
+  })
+  .superRefine(({ projectId, targetType, id, dates }, context) => {
+    const fields: readonly string[] = projectDateFields[targetType];
+    const entries = Object.entries(dates).filter(
+      ([, value]) => value !== undefined,
+    );
+    if (entries.length === 0)
+      context.addIssue({
+        code: "custom",
+        path: ["dates"],
+        message: "변경할 날짜를 입력해 주세요.",
+      });
+    for (const [field] of entries)
+      if (!fields.includes(field))
+        context.addIssue({
+          code: "custom",
+          path: ["dates", field],
+          message: "이 대상에서 변경할 수 없는 날짜예요.",
+        });
+    if (targetType === "project" && id !== projectId)
+      context.addIssue({
+        code: "custom",
+        path: ["id"],
+        message: "프로젝트를 다시 확인해 주세요.",
+      });
+    const endField = projectDateFields[targetType][1];
+    const end = dates[endField];
+    if (dates.starts_on && end && dates.starts_on > end)
+      context.addIssue({
+        code: "custom",
+        path: ["dates", endField],
+        message: "종료·마감일은 시작일 이후로 입력해 주세요.",
+      });
+  });
 const projectCommand = z.discriminatedUnion("action", [
+  projectDateCommand,
   z.object({
     action: z.literal("save_task"),
     projectId: z.uuid(),

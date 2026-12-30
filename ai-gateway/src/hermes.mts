@@ -53,8 +53,27 @@ export const projectSnapshotSchema = z.union([
     deadlines: z.array(z.record(z.string(), z.json())).optional(),
   }),
   z.looseObject({
-    project: z.looseObject({ id: z.uuid() }),
-    tasks: z.array(z.looseObject({ id: z.uuid(), revision: z.string() })),
+    project: z.looseObject({
+      id: z.uuid(),
+      revision: z
+        .string()
+        .regex(/^[a-f0-9]{32}$/)
+        .optional(),
+    }),
+    tasks: z.array(
+      z.looseObject({
+        id: z.uuid(),
+        revision: z.string().regex(/^[a-f0-9]{32}$/),
+      }),
+    ),
+    milestones: z
+      .array(
+        z.looseObject({
+          id: z.uuid(),
+          revision: z.string().regex(/^[a-f0-9]{32}$/),
+        }),
+      )
+      .optional(),
   }),
 ]);
 export type AgentContext = z.infer<typeof contextSchema> & {

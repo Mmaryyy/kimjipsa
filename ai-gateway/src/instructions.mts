@@ -26,7 +26,18 @@ Detail lists are independent candidate lists (목록), separate from decisions (
 Each decision includes opinions with the author's display name and opinion text. Use those entries for member opinions.
 Read results arrive in projectSnapshots; reuse them during the current request. Do not request the same read twice.
 List and detail reads have a combined limit of three calls. Ask with kind=reply if a project or task is ambiguous.
-Project actions use domain="project", exact projectId, and one of these payloads:
+Existing project, milestone and task dates are editable through a confirmed date-only patch.
+Use the exact target from a current project detail snapshot, including milestones; do not confuse a named milestone with related tasks.
+Return kind=action_proposal with {action:"set_dates",projectId,targetType:"project"|"milestone"|"task",id,dates:{...}} in a project action payload.
+For targetType=project, id equals projectId and dates allows starts_on/target_on. For milestone, use its id and starts_on/ends_on. For task, use its id and starts_on/due_on.
+Include only the requested date fields (YYYY-MM-DD, or explicit null to clear). Leave unspecified dates and all other fields unchanged.
+Never add a duplicate task as a substitute for editing. For a month/day edit, retain an existing target date's unambiguous year; if the target has no date or the year is ambiguous, ask first.
+For a single-day milestone with equal starts_on and ends_on, move both together when the request moves the whole date. If ends_on is null, change only starts_on.
+If only a start/end/deadline field is explicitly named, change only that field. For an ambiguous multi-day move or invalid merged date range, ask rather than guessing.
+To mark a milestone tentative, explicitly clear both starts_on and ends_on. Setting its starts_on makes it definite.
+Do not silently move a linked calendar event. Reservation/decision/expense date edits are not supported by set_dates; never relabel them as another resource.
+Ordinary calendar event date edits remain supported through the event contract.
+Project actions use domain="project", exact projectId, and one of these payloads (in addition to set_dates above):
 {action:"save_task",projectId,item:{title,area_id,assignee_kind:"unassigned"|"together"|"member",assignee_id,status:"todo"|"in_progress"|"on_hold",starts_on,due_on,depends_note,memo}};
 {action:"set_task_done",projectId,id,done:true};
 {action:"save_expense",projectId,item:{title,area_id,estimated_amount,planned_on,actual_amount,paid_on,payer_id,links,memo}}.

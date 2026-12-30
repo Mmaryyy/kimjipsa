@@ -86,7 +86,7 @@ export const agentResultSchema = z
       "calendar",
       "projects",
     ]),
-    text: z.string().trim().min(1).max(20000),
+    text: z.string().trim().max(20000),
     choices: choicesSchema,
     awaitingAnswer: z.boolean().default(false),
     requestQuote: z.string().max(10000).default(""),
@@ -98,6 +98,13 @@ export const agentResultSchema = z
     projectId: z.uuid().optional(),
     sources: z.array(searchSourceSchema).max(5).default([]),
   })
+  // Worker-mediated reads are not displayed; final replies must still have text.
+  .refine(
+    (result) =>
+      ["projects", "calendar", "search"].includes(result.kind) ||
+      result.text.length > 0,
+    { path: ["text"], message: "답변 내용을 입력해 주세요." },
+  )
   .overwrite((result) => ({
     ...result,
     awaitingAnswer: result.awaitingAnswer || result.choices.length > 0,
