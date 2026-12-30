@@ -7,6 +7,8 @@ import Provider, {
 import { z } from "zod";
 import { ipBucket, requestAllowed } from "./rate-limit";
 
+import { availableWrites, writeDomains, writeScope } from "./write-domains";
+
 const tokenLimit = Symbol("token limit");
 import {
   atomic,
@@ -35,7 +37,12 @@ const claudeRedirect = claudeOrigin + "/api/mcp/auth_callback";
 const chatgptRedirect = "https://chatgpt.com/connector_platform_oauth_redirect";
 const fixedChatgptRedirect =
   /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]+$/;
-const clientScope = readScope + " offline_access";
+const clientScopes = [readScope, "offline_access"];
+const clientScope = clientScopes.join(" ");
+const registrationScopes = new Set([
+  ...clientScopes,
+  ...writeDomains.map(writeScope),
+]);
 const registrationPath = "/reg";
 export const resourceUrl = () => oauthOrigin() + "/api/mcp";
 let provider: Provider | undefined;
@@ -94,9 +101,7 @@ const registrationMetadata = z.object({
   scope: z
     .string()
     .refine((value) =>
-      value
-        .split(/ +/)
-        .every((scope) => scope === readScope || scope === "offline_access"),
+      value.split(/ +/).every((scope) => registrationScopes.has(scope)),
     )
     .optional(),
 });
@@ -156,7 +161,7 @@ export function oauthProvider() {
       short: { signed: true, secure: true, sameSite: "lax" },
       long: { signed: true, secure: true, sameSite: "lax" },
     },
-    scopes: [readScope, "offline_access"],
+    scopes: clientScopes,
     clientAuthMethods: ["none", "client_secret_basic", "client_secret_post"],
     responseTypes: ["code"],
     pkce: { required: () => true },
@@ -180,9 +185,15 @@ export function oauthProvider() {
         enabled: true,
         defaultResource: () => resourceUrl(),
         useGrantedResource: () => true,
-        getResourceServerInfo(_ctx, requested) {
+        async getResourceServerInfo(_ctx, requested) {
           if (requested !== resourceUrl()) throw new errors.InvalidTarget();
-          return { scope: readScope, audience: resourceUrl() };
+          return {
+            scope: [
+              readScope,
+              ...(await availableWrites()).map(writeScope),
+            ].join(" "),
+            audience: resourceUrl(),
+          };
         },
       },
     },
@@ -204,6 +215,17 @@ export function oauthProvider() {
   issuer.use(async (ctx, next) => {
     ctx.set("Cache-Control", "private, no-store");
     ctx.set("Referrer-Policy", "no-referrer");
+    if (ctx.path === "/.well-known/oauth-authorization-server") {
+      await next();
+      if (ctx.status === 200 && ctx.body && typeof ctx.body === "object")
+        Object.assign(ctx.body, {
+          scopes_supported: [
+            ...clientScopes,
+            ...(await availableWrites()).map(writeScope),
+          ],
+        });
+      return;
+    }
     const forwarded = ctx.req.headers["x-forwarded-for"];
     function tooManyRequests() {
       ctx.body = { error: "temporarily_unavailable" };

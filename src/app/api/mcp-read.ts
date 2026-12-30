@@ -1,5 +1,9 @@
 import "server-only";
-import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import {
+  createMcpHandler,
+  McpServer,
+  type AuthInfo,
+} from "@modelcontextprotocol/server";
 import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import type { Database } from "@/shared/api";
@@ -103,6 +107,8 @@ export async function readMcpTransport(
     limit: number,
     cursor?: string,
   ) => Promise<unknown>,
+  register?: (server: McpServer) => void,
+  authInfo?: AuthInfo,
 ) {
   const url = new URL(request.url);
   const handler = createMcpHandler(
@@ -149,6 +155,7 @@ export async function readMcpTransport(
           },
         );
       }
+      register?.(server);
       return server;
     },
     { logger: {}, maxRequestBodySize: 8_192, maxSubscriptions: 0 },
@@ -171,7 +178,7 @@ export async function readMcpTransport(
     new URL("/api/mcp", url.origin),
     transportOptions,
   );
-  const response = await handler.fetch(transportRequest);
+  const response = await handler.fetch(transportRequest, { authInfo });
   const outgoing = new Headers(response.headers);
   for (const [name, value] of Object.entries(responseHeaders)) {
     outgoing.set(name, value);

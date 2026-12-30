@@ -4,6 +4,12 @@ import { authenticateAccountClient } from "@/entities/user/index.auth";
 import { ApiError, type Database } from "@/shared/api";
 import { getSupabaseConfig } from "@/shared/config";
 import { z } from "zod";
+import {
+  availableWrites,
+  requestedWrites,
+  writeDomains,
+  writeScope,
+} from "./write-domains";
 import { ipBucket, requestAllowed } from "./rate-limit";
 import { oauthProvider, registeredClientLabel, resourceUrl } from "./provider";
 import {
@@ -22,6 +28,7 @@ import {
 const interactionInput = z.strictObject({
   uid: z.string().max(128),
   approve: z.boolean(),
+  writes: z.array(z.enum(writeDomains)).max(2).default([]),
 });
 const grantInput = z.strictObject({ grant: z.string().max(128) });
 const uiPath = "/mcp-connect";
@@ -93,6 +100,10 @@ async function interaction(req: NextApiRequest, res: NextApiResponse) {
   const clientId = details.params.client_id;
   const label = await registeredClientLabel(clientId);
   if (typeof clientId !== "string" || !label) return res.status(403).end();
+  const requested = requestedWrites(String(details.params.scope ?? ""));
+  const writes = requested.length
+    ? (await availableWrites()).filter((domain) => requested.includes(domain))
+    : [];
   if (req.method === "GET") {
     if (details.prompt.name === "login") {
       const next = await atomic(async () => {
@@ -112,6 +123,7 @@ async function interaction(req: NextApiRequest, res: NextApiResponse) {
       client: label,
       account: identity.label,
       requestedAt: details.iat ? details.iat * 1000 : null,
+      ...(writes.length ? { writes } : {}),
     });
   }
   const body = interactionInput.parse(await jsonBody(req));
@@ -140,7 +152,18 @@ async function interaction(req: NextApiRequest, res: NextApiResponse) {
       accountId: identity.id,
       clientId: clientId,
     });
-    grant.addResourceScope(resourceUrl(), readScope);
+    const refreshedWrites = requestedWrites(
+      String(refreshed.params.scope ?? ""),
+    );
+    const approved = writes.filter(
+      (domain) =>
+        refreshedWrites.includes(domain) && body.writes.includes(domain),
+    );
+    const domainScopes = approved.map(writeScope);
+    grant.addResourceScope(
+      resourceUrl(),
+      [readScope, ...domainScopes].join(" "),
+    );
     // oidc-provider checks requested server scopes separately from resource scopes.
     const scopes = String(refreshed.params.scope).split(" ");
     for (const scope of [readScope, "offline_access"]) {
@@ -149,6 +172,9 @@ async function interaction(req: NextApiRequest, res: NextApiResponse) {
     const grantId = await grant.save();
     await database()`insert into mcp_oauth_private.connections (id, user_id, family_id, client_id)
       values (${grantId}, ${identity.id}, ${identity.family}, ${clientId})`;
+    if (approved.length) {
+      await database()`select mcp_oauth_private.grant_writes(${grantId}, ${approved}::text[])`;
+    }
     return provider.interactionResult(
       req,
       res,

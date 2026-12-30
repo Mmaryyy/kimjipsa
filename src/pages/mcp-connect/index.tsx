@@ -1,7 +1,9 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { LoginButtons } from "@/features/account";
 import { Button, ConfirmDialog, Text } from "@/shared/ui";
+
+import { confirmationStorageKey, McpWriteConfirmation } from "./confirmation";
 
 const api = "/api/mcp-oauth";
 type Consent = {
@@ -9,10 +11,43 @@ type Consent = {
   client: string;
   account: string;
   requestedAt: number | null;
+  writes?: ("todo" | "shopping")[];
 };
 type Connection = { id: string; client: string; approvedAt: string };
 
+function subscribeToFragment(notify: () => void) {
+  window.addEventListener("hashchange", notify);
+  return () => window.removeEventListener("hashchange", notify);
+}
+
+function currentReference() {
+  const target =
+    window.location.hash.slice(1) ||
+    sessionStorage.getItem(confirmationStorageKey);
+  return target && /^[0-9a-f-]{36}$/i.test(target) ? target : null;
+}
+
 export function McpConsentPage() {
+  const reference = useSyncExternalStore(
+    subscribeToFragment,
+    currentReference,
+    () => undefined,
+  );
+  useEffect(() => {
+    if (reference && !window.location.hash)
+      window.history.replaceState(null, "", "#" + reference);
+    if (reference !== undefined)
+      sessionStorage.removeItem(confirmationStorageKey);
+  }, [reference]);
+  if (reference === undefined) return null;
+  return reference ? (
+    <McpWriteConfirmation key={reference} reference={reference} />
+  ) : (
+    <McpOAuthConsent />
+  );
+}
+
+function McpOAuthConsent() {
   const [consent, setConsent] = useState<Consent>();
   const [state, setState] = useState("loading");
   const [pending, setPending] = useState(false);
@@ -41,7 +76,11 @@ export function McpConsentPage() {
       const response = await fetch(api + "/interaction", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ uid: consent.uid, approve }),
+        body: JSON.stringify({
+          uid: consent.uid,
+          approve,
+          writes: consent.writes ?? [],
+        }),
       });
       if (!response.ok) throw new Error();
       window.location.assign((await response.json()).next);
@@ -73,10 +112,14 @@ export function McpConsentPage() {
         <ConfirmDialog
           open
           destructive={false}
-          title="김집사 조회를 허용할까요?"
+          title={
+            consent.writes?.length
+              ? "김집사 조회와 변경 요청을 허용할까요?"
+              : "김집사 조회를 허용할까요?"
+          }
           targetName={consent.client}
           description="우리 가정의 공유 할 일, 내 개인 할 일과 미구매 장보기가 연결 앱으로 전송돼요. 연결은 최대 90일 유지돼요. 방금 직접 연결을 시작하지 않았다면 취소하세요."
-          confirmLabel="조회 허용"
+          confirmLabel={consent.writes?.length ? "권한 허용" : "조회 허용"}
           pending={pending}
           onConfirm={() => void decide(true)}
           onOpenChange={(open) => {
@@ -84,6 +127,15 @@ export function McpConsentPage() {
           }}
         >
           <Text>{consent.account}</Text>
+          {consent.writes?.map((domain) => (
+            <Text key={domain}>
+              {domain === "todo" ? "공유 할 일과 내 개인 할 일" : "장보기"} 변경
+              요청을 허용해요. 김집사에서 직접 확인해야 실행돼요.
+              {domain === "shopping"
+                ? " 구매를 확인할 때 재고 반영에 필요한 단위·분류·보관 장소를 연결 앱에서 조회할 수 있어요."
+                : ""}
+            </Text>
+          ))}
           {consent.requestedAt && (
             <Text>
               요청 시각 {new Date(consent.requestedAt).toLocaleString("ko-KR")}

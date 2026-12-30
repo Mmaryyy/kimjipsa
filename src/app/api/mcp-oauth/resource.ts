@@ -1,4 +1,6 @@
 import "server-only";
+import { availableWrites, writeScope } from "./write-domains";
+import { registerWriteTools } from "./write-tools";
 import { ipBucket, requestAllowed } from "./rate-limit";
 import { readMcpTransport } from "../mcp-read";
 import {
@@ -21,14 +23,17 @@ const headers = {
   "Cache-Control": "private, no-store",
   "Referrer-Policy": "no-referrer",
 };
-export function protectedResource() {
+export async function protectedResource() {
   if (!oauthEnabled()) return new Response(null, { status: 404, headers });
   try {
     return Response.json(
       {
         resource: resourceUrl(),
         authorization_servers: [oauthOrigin() + oauthMount],
-        scopes_supported: [readScope],
+        scopes_supported: [
+          readScope,
+          ...(await availableWrites()).map(writeScope),
+        ],
         bearer_methods_supported: ["header"],
       },
       { headers },
@@ -75,7 +80,7 @@ export async function oauthMcp(request: Request) {
     }
     const token = await oauthProvider().AccessToken.find(bearer[1]);
     if (!token) return denied("token_unavailable");
-    if (!token.accountId || !token.grantId)
+    if (!token.accountId || !token.grantId || !token.clientId)
       return denied("token_identity_missing");
     if (token.aud !== resourceUrl()) return denied("audience_mismatch");
     if (!token.scopes.has(readScope)) return denied("scope_mismatch");
@@ -86,7 +91,7 @@ export async function oauthMcp(request: Request) {
       (await registeredClientLabel(token.clientId)) !== "Claude"
     )
       return new Response(null, { status: 403, headers });
-    const { accountId, grantId } = token;
+    const { accountId, grantId, clientId } = token;
     const active = await readPage("todos", grantId, accountId, 0);
     if (
       !active ||
@@ -95,14 +100,35 @@ export async function oauthMcp(request: Request) {
       active.status !== "ok"
     )
       return denied("connection_not_active");
-    return await readMcpTransport(request, (rpc, limit, cursor) =>
+    const domains = await availableWrites();
+    const read = (
+      rpc: "mcp_list_todos" | "mcp_list_shopping_items",
+      limit: number,
+      cursor?: string,
+    ) =>
       readPage(
         rpc === "mcp_list_todos" ? "todos" : "shopping",
         grantId,
         accountId,
         limit,
         cursor,
-      ),
+      );
+    if (!domains.length) return await readMcpTransport(request, read);
+    return await readMcpTransport(
+      request,
+      read,
+      (server) =>
+        registerWriteTools(server, domains, token.scopes, {
+          accountId,
+          grantId,
+          clientId,
+        }),
+      {
+        token: "",
+        clientId,
+        scopes: [...token.scopes],
+        resourceMetadataUrl: oauthOrigin() + resourceMetadataPath,
+      },
     );
   } catch {
     return new Response(null, { status: 503, headers });
