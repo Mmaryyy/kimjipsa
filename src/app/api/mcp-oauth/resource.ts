@@ -44,18 +44,24 @@ export async function oauthMcp(request: Request) {
     const origin = request.headers.get("origin");
     if (origin !== null && origin !== oauthOrigin() && origin !== claudeOrigin)
       return new Response(null, { status: 403, headers });
-    const denied = () =>
-      new Response(null, {
+    function denied(reason: string) {
+      console.warn("mcp_oauth_denied " + reason);
+      return new Response(null, {
         status: 401,
         headers: {
           ...headers,
           "WWW-Authenticate": `Bearer resource_metadata="${oauthOrigin() + resourceMetadataPath}", scope="${readScope}"`,
         },
       });
+    }
+    const authorization = request.headers.get("authorization");
     const bearer = /^Bearer ([A-Za-z0-9_-]{20,512})$/i.exec(
-      request.headers.get("authorization") ?? "",
+      authorization ?? "",
     );
-    if (!bearer) return denied();
+    if (!bearer)
+      return denied(
+        authorization === null ? "bearer_missing" : "bearer_invalid",
+      );
     if (
       !(await requestAllowed(
         ipBucket("bearer", request.headers.get("x-forwarded-for")),
@@ -68,14 +74,13 @@ export async function oauthMcp(request: Request) {
       });
     }
     const token = await oauthProvider().AccessToken.find(bearer[1]);
-    if (
-      !token?.accountId ||
-      !token.grantId ||
-      token.aud !== resourceUrl() ||
-      !token.scopes.has(readScope) ||
-      !oauthUsers().includes(token.accountId)
-    )
-      return denied();
+    if (!token) return denied("token_unavailable");
+    if (!token.accountId || !token.grantId)
+      return denied("token_identity_missing");
+    if (token.aud !== resourceUrl()) return denied("audience_mismatch");
+    if (!token.scopes.has(readScope)) return denied("scope_mismatch");
+    if (!oauthUsers().includes(token.accountId))
+      return denied("account_not_allowed");
     if (
       origin === claudeOrigin &&
       (await registeredClientLabel(token.clientId)) !== "Claude"
@@ -89,7 +94,7 @@ export async function oauthMcp(request: Request) {
       !("status" in active) ||
       active.status !== "ok"
     )
-      return denied();
+      return denied("connection_not_active");
     return await readMcpTransport(request, (rpc, limit, cursor) =>
       readPage(
         rpc === "mcp_list_todos" ? "todos" : "shopping",

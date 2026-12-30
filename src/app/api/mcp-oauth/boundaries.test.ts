@@ -1,6 +1,6 @@
 import { Readable } from "node:stream";
 import type { NextApiRequest, NextApiResponse } from "next";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mcpOAuthHandler } from "./handler";
 import { oauthMcp } from "./resource";
 import { readMcpTransport } from "../mcp-read";
@@ -92,6 +92,7 @@ vi.mock("../mcp-read", () => ({ readMcpTransport: vi.fn() }));
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.spyOn(console, "warn").mockImplementation(() => {});
   requestAllowed.mockResolvedValue(true);
   registeredClientLabel.mockResolvedValue("Claude");
   database.mockResolvedValue([{ user_id: actor }]);
@@ -104,6 +105,8 @@ beforeEach(() => {
     scopes: new Set(["kimjipsa:read"]),
   });
 });
+
+afterEach(() => vi.restoreAllMocks());
 
 describe("MCP OAuth resource", () => {
   const headers = {
@@ -132,28 +135,47 @@ describe("MCP OAuth resource", () => {
     expect(registeredClientLabel).toHaveBeenCalledWith("fixture-client");
   });
 
-  it("challenges a request without a token", async () => {
-    const response = await oauthMcp(new Request(resource));
-    expect(response.status).toBe(401);
-    expect(response.headers.get("www-authenticate")).toContain(
-      "resource_metadata=",
-    );
-    expect(find).not.toHaveBeenCalled();
-  });
+  it.each([
+    [undefined, "bearer_missing"],
+    ["Bearer fixture.bad", "bearer_invalid"],
+  ])(
+    "challenges invalid or missing authorization (%s)",
+    async (authorization, reason) => {
+      const response = await oauthMcp(
+        new Request(resource, {
+          headers:
+            authorization === undefined ? {} : { Authorization: authorization },
+        }),
+      );
+      expect(response.status).toBe(401);
+      expect(response.headers.get("www-authenticate")).toBe(
+        `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/api/mcp", scope="kimjipsa:read"`,
+      );
+      expect(await response.text()).toBe("");
+      expect(find).not.toHaveBeenCalled();
+      expect(vi.mocked(console.warn).mock.calls).toEqual([
+        ["mcp_oauth_denied " + reason],
+      ]);
+    },
+  );
 
   it.each([
-    { aud: "https://other.example.invalid/api/mcp" },
-    { scopes: new Set() },
-    { accountId: "outsider" },
-  ])("rejects an unauthorized token (%o)", async (override) => {
-    find.mockResolvedValueOnce({
-      ...(await find.getMockImplementation()?.()),
-      ...override,
-    });
+    [undefined, "token_unavailable"],
+    [{ grantId: undefined }, "token_identity_missing"],
+    [{ aud: "https://other.example.invalid/api/mcp" }, "audience_mismatch"],
+    [{ scopes: new Set() }, "scope_mismatch"],
+    [{ accountId: "outsider" }, "account_not_allowed"],
+  ])("rejects an unauthorized token (%o)", async (override, reason) => {
+    find.mockResolvedValueOnce(
+      override && { ...(await find.getMockImplementation()?.()), ...override },
+    );
     expect((await oauthMcp(new Request(resource, { headers }))).status).toBe(
       401,
     );
     expect(readPage).not.toHaveBeenCalled();
+    expect(vi.mocked(console.warn).mock.calls).toEqual([
+      ["mcp_oauth_denied " + reason],
+    ]);
   });
 
   it("rejects a revoked grant even while its access token exists", async () => {
@@ -162,6 +184,21 @@ describe("MCP OAuth resource", () => {
       401,
     );
     expect(readPage).toHaveBeenCalledWith("todos", "fixture-grant", actor, 0);
+    expect(vi.mocked(console.warn).mock.calls).toEqual([
+      ["mcp_oauth_denied connection_not_active"],
+    ]);
+  });
+
+  it("keeps storage failures as 503 without logging the original error", async () => {
+    find.mockRejectedValueOnce(new Error("fixture-sensitive-token-data"));
+    expect((await oauthMcp(new Request(resource, { headers }))).status).toBe(
+      503,
+    );
+    readPage.mockRejectedValueOnce(new Error("fixture-sensitive-db-data"));
+    expect((await oauthMcp(new Request(resource, { headers }))).status).toBe(
+      503,
+    );
+    expect(console.warn).not.toHaveBeenCalled();
   });
 
   it("limits Bearer lookups before reading the token", async () => {
