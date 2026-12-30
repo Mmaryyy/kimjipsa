@@ -23,6 +23,12 @@ const cartOutput = cartInputSchema
 const statusSchema = z.object({
   status: z.enum(["ok", "denied", "invalid", "limited"]),
 });
+export const readOnlyAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const;
 const tools = [
   {
     name: "list_todos",
@@ -124,7 +130,7 @@ export async function readMcpTransport(
           {
             description: tool.description,
             inputSchema: pageInput,
-            annotations: { readOnlyHint: true, openWorldHint: false },
+            annotations: readOnlyAnnotations,
           },
           async ({ limit, cursor }) => {
             try {

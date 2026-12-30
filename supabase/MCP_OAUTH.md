@@ -1,6 +1,15 @@
 # MCP OAuth 적용과 되돌리기
 
-현재 비밀 주소의 SQL과 플래그는 그대로 유지합니다. OAuth를 켜면 기존 사용자 두 명만 Claude·ChatGPT에서 공유 할 일, 본인 개인 할 일, 미구매 장보기를 조회할 수 있습니다. 쓰기 도구는 없습니다.
+비밀 주소의 SQL과 플래그는 그대로 유지합니다. OAuth를 켜면 허용된 사용자 두 명이 공유 할 일, 본인 개인 할 일, 미구매 장보기를 조회할 수 있습니다. 일정 도구는 OAuth 주소 `/api/mcp`에서만 제공합니다.
+
+## 일정 조회와 변경 (CAL-01/02/04/05/14, BOT-07/10)
+
+- 기존 OAuth 마이그레이션 다음에 [일정 마이그레이션](migrations/20261230110000_mcp_events.sql)을 같은 DB 소유자로 적용한 뒤 앱을 배포합니다. [합성 데이터 테스트](tests/mcp_events.sql)는 격리된 로컬 DB용입니다. 기존 연결은 일정 접근 권한이 없어 다시 연결하고 동의해야 합니다. 자동 등록 정보는 유지합니다. 일정 변경은 앱의 쓰기 플래그 `MCP_OAUTH_WRITE_ENABLED=true`가 필요하며, 할 일·장보기용 DB 스위치와는 독립적입니다.
+- `kimjipsa:read` 및 일정 조회 동의가 있으면 `list_events`로 우리 가정의 공유 일정과 내 개인 일정을 조회합니다. `start`와 `end`는 한국 날짜로 양끝 포함 62일까지입니다. 회차를 펼친 뒤 시작 순으로 기본 100건, 최대 200건을 반환합니다. 두 출력의 합이 256 KiB 안에 들도록 건수를 줄일 수 있습니다. `nextCursor`는 항상 null입니다. 더 보려면 날짜 범위를 줄이세요. 별표를 저장하지 않아 `starred`는 false입니다.
+- 등록과 수정에는 추가로 `kimjipsa:events:write`와 변경 동의가 필요합니다. `create_event`의 필수값은 `title`, `start_date`입니다. 기본값은 공유, 첫 카테고리, 당일 종료, 30분 전 알림입니다. 시각이 없으면 종일이며 `all_day: false`로 시간 미정을 지정할 수 있습니다. 시각은 한국 시간 `HH:mm`, 분류는 `category`에 이름을 보냅니다.
+- `update_event`는 조회된 UUID인 `id`와 바꿀 값만 받습니다. 시작일만 옮기면 기존 기간을 유지합니다. 반복 일정은 상세 URL의 `~` 뒤 원래 회차 날짜를 `occurrence_date`로, 변경 범위를 `scope`로 보냅니다. `single`은 이번 회차, `following`은 이번부터 이후 전체입니다. 달력과 마찬가지로 공개 범위 변경은 시리즈 전체에 적용됩니다.
+- 연결 앱은 MCP 2026-07-28의 `input_required`와 폼 방식 `elicitation/create`를 지원해야 합니다. 첫 호출은 확인창을 요청합니다. 앱이 같은 인수와 `requestState`로 5분 안에 사용자의 승인 응답을 보내면 연결·구성원·원본 변경 여부를 확인해 한 번 저장합니다. 확인을 지원하지 않거나 사용자가 취소하면 저장하지 않습니다. 도구 인수로 승인을 대신할 수 없습니다. 삭제 도구는 제공하지 않습니다.
+- 일정 도구만 되돌릴 때는 이전 앱 배포로 전환한 뒤 [일정 롤백](rollback/20261230110000_mcp_events.sql)을 적용합니다. 저장된 일정은 유지됩니다. OAuth 전체를 되돌릴 때도 이 롤백을 먼저 실행합니다.
 
 ## SQL Editor에서 적용·되돌리기 시험
 
@@ -85,12 +94,12 @@
 
 ## 자동 등록과 전환
 
-- Claude에서 원격 사용자 지정 커넥터를 추가하고 OAuth → 자동 등록(DCR)을 선택합니다. ChatGPT 웹에서 사용자 지정 MCP 서버를 추가하고 OAuth/DCR을 선택합니다. 둘 다 김집사 연결 화면에 표시된 `/api/mcp` 전체 주소를 한 번 붙여넣고, 김집사에서 로그인하고 조회를 승인합니다. 워크스페이스의 개설 권한과 앱 설정에 따라 메뉴가 달라집니다. [Claude 커넥터 추가](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) · [ChatGPT 플러그인 추가](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+- Claude에서 원격 사용자 지정 커넥터를 추가하고 OAuth → 자동 등록(DCR)을 선택합니다. ChatGPT 웹에서 사용자 지정 MCP 서버를 추가하고 OAuth/DCR을 선택합니다. 둘 다 김집사 연결 화면에 표시된 `/api/mcp` 전체 주소를 한 번 붙여넣고, 김집사에서 로그인하고 표시된 권한을 확인해 승인합니다. 워크스페이스의 개설 권한과 앱 설정에 따라 메뉴가 달라집니다. [Claude 커넥터 추가](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) · [ChatGPT 플러그인 추가](https://developers.openai.com/api/docs/guides/custom-mcp-server)
 - 발급 서버 발견 문서가 `POST /api/mcp-oauth/reg`를 광고합니다. 등록마다 콜백 하나를 받습니다. Claude는 `https://claude.ai/api/mcp/auth_callback`, ChatGPT는 RFC 9207을 지원할 때 쓰는 `https://chatgpt.com/connector_platform_oauth_redirect`만 정확히 일치해야 합니다. Claude Code의 로컬 콜백과 ChatGPT의 연결별 콜백은 자동 등록으로 받지 않습니다. ChatGPT가 안정 콜백 대신 연결별 주소를 요구하면 자동 등록을 중단하고 실제 설정 화면에서 정확한 URL 및 RFC 9207 조건을 확인합니다. [Claude 콜백](https://claude.com/docs/connectors/building/authentication#callback-urls) · [OpenAI 콜백 및 발급자 확인](https://developers.openai.com/plugins/build/auth#protect-callbacks-with-issuer-identification)
-- 등록에는 김집사 데이터 접근 권한이 없습니다. 동의 화면의 앱 이름은 등록 신청의 이름 대신 등록된 콜백으로 정합니다. 그 이름은 반환 목적지를 표시합니다. 실제 등록 요청의 발신자는 증명하지 않습니다. 두 계정 허용 목록, 가정 멤버십, 별도 동의, 코드와 S256 PKCE, MCP 대상과 읽기 범위 확인을 기존대로 적용합니다. CIMD·외부 메타데이터 조회 없이 등록합니다. 읽기 범위와 갱신 용도의 `offline_access`만 허용합니다. 등록 관리는 공개하지 않습니다. [MCP 인증 사양](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
+- 등록에는 김집사 데이터 접근 권한이 없습니다. 동의 화면의 앱 이름은 등록 신청의 이름 대신 등록된 콜백으로 정합니다. 그 이름은 반환 목적지를 표시합니다. 실제 등록 요청의 발신자는 증명하지 않습니다. 두 계정 허용 목록, 가정 멤버십, 별도 동의, 코드와 S256 PKCE, MCP 대상과 읽기 범위 확인을 기존대로 적용합니다. CIMD·외부 메타데이터 조회 없이 등록합니다. 읽기와 갱신 용도의 `offline_access`만 등록 정보에 저장합니다. 일정·할 일·장보기 변경은 허용된 리소스 범위와 개별 연결 동의로 제한합니다. 등록 관리는 공개하지 않습니다. [MCP 인증 사양](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
 - 등록 한도는 Vercel IP당 분당 6회, 전체 하루 30회입니다. 정책에서 거절하는 등록 요청도 한도를 사용할 수 있어 남용이 있으면 새 등록이 일시 중단될 수 있습니다. 이미 등록된 연결은 별도 한도를 사용합니다. 등록 레코드는 기존 암호화 테이블의 `Client`로 180일 저장하며 다음 성공 등록 시 만료된 등록 레코드를 정리합니다. 접근 토큰 최대 5분과 연결 허용 최대 90일을 유지합니다. 등록 만료가 먼저 오면 그때부터 새 토큰 발급·갱신이 멈추며 커넥터를 다시 등록해야 합니다. 앱 연결 해제는 해당 승인과 토큰을 철회합니다. 같은 등록으로 새 연결을 만들려면 다시 로그인 세션 확인과 동의를 거칩니다.
-- **ChatGPT 출시 관문**. 현재 라이브러리의 발견 문서에 `openid`가 남지만 김집사의 등록과 발급은 위 두 범위로 제한합니다. OpenAI 문서상 ChatGPT는 광고된 OIDC 범위를 기본 요청하므로 `openid`를 보내면 현재 정책으로 연결할 수 없습니다. 격리 환경에서 실제 요청 범위를 확인하고, 문제가 재현되면 ChatGPT 안내·전환을 보류합니다. 이 경우 지원되는 방식으로 OAuth 발견 문서의 범위를 정확히 광고할 수 있는지 먼저 검토합니다. ID 토큰이나 새 범위를 허용하는 변경은 별도 결정이 필요합니다. [OpenAI OIDC 범위](https://developers.openai.com/plugins/build/auth#oidc-scopes)
-- 기존 OAuth 설치에는 이번 변경을 위한 새 SQL이 없습니다. 초기 이전에는 `MCP_OAUTH_CLIENTS`를 그대로 보존합니다. 승인된 격리 배포에서 Claude·ChatGPT 각각 자동 등록, 동의 한 번, 올바른 콜백과 success/error의 `iss`, 코드 교환, 조회, 별도 실행의 갱신과 해제를 확인합니다. 기존 고정 연결도 같은 배포에서 확인합니다. 운영 두 사용자 전환 검증 뒤 각 사용자가 기존 고정 연결을 김집사에서 해제하고, 고정 연결을 더 쓰지 않을 때에만 `MCP_OAUTH_CLIENTS`를 제거합니다. 신규 등록을 중단해야 하면 현재 동의 수정은 유지하고 DCR이 꺼진 배포로 전환하거나 OAuth를 끕니다. 기존 비밀 주소 제거는 별도 승인 순서를 따릅니다.
+- **ChatGPT 출시 관문**. 현재 라이브러리의 발견 문서에 `openid`가 남지만 김집사의 등록과 발급은 위 세 범위로 제한합니다. OpenAI 문서상 ChatGPT는 광고된 OIDC 범위를 기본 요청하므로 `openid`를 보내면 현재 정책으로 연결할 수 없습니다. 격리 환경에서 실제 요청 범위를 확인하고, 문제가 재현되면 ChatGPT 안내·전환을 보류합니다. 이 경우 지원되는 방식으로 OAuth 발견 문서의 범위를 정확히 광고할 수 있는지 먼저 검토합니다. ID 토큰이나 새 범위를 허용하는 변경은 별도 결정이 필요합니다. [OpenAI OIDC 범위](https://developers.openai.com/plugins/build/auth#oidc-scopes)
+- 자동 등록 자체에는 추가 SQL이 없습니다. 일정 도구에는 위의 별도 마이그레이션이 필요합니다. 초기 이전에는 `MCP_OAUTH_CLIENTS`를 그대로 보존합니다. 승인된 격리 배포에서 Claude·ChatGPT 각각 자동 등록, 동의 한 번, 올바른 콜백과 success/error의 `iss`, 코드 교환, 조회, 별도 실행의 갱신과 해제를 확인합니다. 기존 고정 연결도 같은 배포에서 확인합니다. 운영 두 사용자 전환 검증 뒤 각 사용자가 기존 고정 연결을 김집사에서 해제하고, 고정 연결을 더 쓰지 않을 때에만 `MCP_OAUTH_CLIENTS`를 제거합니다. 신규 등록을 중단해야 하면 현재 동의 수정은 유지하고 DCR이 꺼진 배포로 전환하거나 OAuth를 끕니다. 기존 비밀 주소 제거는 별도 승인 순서를 따릅니다.
 
 ## OAuth 되돌리기
 

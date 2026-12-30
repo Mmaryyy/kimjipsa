@@ -58,6 +58,10 @@ describe("CAL-18 / CART-01 비밀 주소 MCP", () => {
     const listed = await (await invoke("tools/list")).text();
     expect(listed).toContain("list_todos");
     expect(listed).toContain("list_shopping_items");
+    expect(listed.match(/"readOnlyHint":true/g)).toHaveLength(2);
+    expect(listed).not.toContain("list_events");
+    expect(listed).not.toContain("create_event");
+    expect(listed).not.toContain("update_event");
     expect(listed).not.toContain(secret);
     expect(listed).not.toContain("write_");
 

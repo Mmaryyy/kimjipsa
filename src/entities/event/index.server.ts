@@ -12,6 +12,7 @@ export { listDdayDismissals, dismissDdayCard } from "./api/server";
 
 export { nextDday } from "./lib/dday.utils";
 export { eventSchema } from "./model/event.schema";
-export { mapAgentEvents } from "./api/server";
+export { recurrenceOptions } from "./model/recurrence.constants";
+export { mapAgentEvents, mcpEventOccurrences } from "./api/server";
 
 export { expandRecurrence, shiftDate } from "./lib/recurrence.utils";

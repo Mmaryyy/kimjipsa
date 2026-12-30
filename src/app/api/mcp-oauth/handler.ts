@@ -7,6 +7,8 @@ import { z } from "zod";
 import {
   availableWrites,
   requestedWrites,
+  eventWriteScope,
+  writeEnabled,
   writeDomains,
   writeScope,
 } from "./write-domains";
@@ -33,10 +35,17 @@ import {
 const interactionInput = z.strictObject({
   uid: z.string().max(128),
   approve: z.boolean(),
+  eventAccess: z.enum(["read", "write"]).optional(),
   writes: z.array(z.enum(writeDomains)).max(2).default([]),
 });
 const grantInput = z.strictObject({ grant: z.string().max(128) });
 const uiPath = "/mcp-connect";
+
+function eventAccess(scope: unknown) {
+  return writeEnabled() && String(scope).split(" ").includes(eventWriteScope)
+    ? "write"
+    : "read";
+}
 
 async function account(req: NextApiRequest) {
   const { url, key } = getSupabaseConfig();
@@ -129,6 +138,7 @@ async function interaction(req: NextApiRequest, res: NextApiResponse) {
       client: client.label,
       loopbackAddress: client.loopbackAddress,
       account: identity.label,
+      eventAccess: eventAccess(details.params.scope),
       requestedAt: details.iat ? details.iat * 1000 : null,
       ...(writes.length ? { writes } : {}),
     });
@@ -152,7 +162,8 @@ async function interaction(req: NextApiRequest, res: NextApiResponse) {
       );
     if (
       refreshed.prompt.name !== "consent" ||
-      refreshed.session?.accountId !== identity.id
+      refreshed.session?.accountId !== identity.id ||
+      body.eventAccess !== eventAccess(refreshed.params.scope)
     )
       return null;
     const grant = new provider.Grant({
@@ -167,6 +178,7 @@ async function interaction(req: NextApiRequest, res: NextApiResponse) {
         refreshedWrites.includes(domain) && body.writes.includes(domain),
     );
     const domainScopes = approved.map(writeScope);
+    if (body.eventAccess === "write") domainScopes.unshift(eventWriteScope);
     grant.addResourceScope(
       resourceUrl(),
       [readScope, ...domainScopes].join(" "),
@@ -183,8 +195,8 @@ async function interaction(req: NextApiRequest, res: NextApiResponse) {
       if (scopes.includes(scope)) grant.addOIDCScope(scope);
     }
     const grantId = await grant.save();
-    await database()`insert into mcp_oauth_private.connections (id, user_id, family_id, client_id)
-      values (${grantId}, ${identity.id}, ${identity.family}, ${clientId})`;
+    await database()`insert into mcp_oauth_private.connections (id, user_id, family_id, client_id, event_access)
+      values (${grantId}, ${identity.id}, ${identity.family}, ${clientId}, ${body.eventAccess})`;
     if (approved.length) {
       await database()`select mcp_oauth_private.grant_writes(${grantId}, ${approved}::text[])`;
     }

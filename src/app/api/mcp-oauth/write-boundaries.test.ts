@@ -85,6 +85,46 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("CAL-18 / CART-01 / BOT-07 MCP 쓰기 배포 경계", () => {
+  it("일정과 기존 조회·검색 도구는 쓰기 도구와 함께 노출돼도 읽기 전용이다", async () => {
+    token(read, todo, "kimjipsa:events:write", "kimjipsa:shopping:write");
+    query.mockResolvedValue([{ domains: ["todo", "shopping"] }]);
+    const body = await (await invoke("tools/list")).text();
+    const data =
+      body
+        .split("\n")
+        .find((line) => line.startsWith("data:"))
+        ?.slice(5) ?? body;
+    const { tools } = JSON.parse(data).result;
+    for (const name of [
+      "list_events",
+      "list_todos",
+      "list_shopping_items",
+      "find_todo",
+      "find_shopping_item",
+      "get_todo_write_status",
+      "get_shopping_write_status",
+    ]) {
+      expect(tools).toContainEqual(
+        expect.objectContaining({
+          name,
+          annotations: expect.objectContaining({
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+          }),
+        }),
+      );
+    }
+    for (const name of ["create_event", "update_event"]) {
+      expect(tools).toContainEqual(
+        expect.objectContaining({
+          name,
+          annotations: expect.objectContaining({ readOnlyHint: false }),
+        }),
+      );
+    }
+  });
+
   it("플래그가 꺼져 있으면 기존 조회와 발견 응답에 쓰기 SQL을 호출하지 않는다", async () => {
     vi.stubEnv("MCP_OAUTH_WRITE_ENABLED", "false");
     const list = await (await invoke("tools/list")).text();

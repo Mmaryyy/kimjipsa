@@ -238,6 +238,7 @@ it("validates DCR callbacks and carries the MCP challenge through consent and to
       });
     }
 
+    const eventScope = "kimjipsa:events:write";
     const writeScope = "kimjipsa:todo:write";
     const anotherScope = "kimjipsa:shopping:write";
     const supported = "kimjipsa:read offline_access";
@@ -249,7 +250,7 @@ it("validates DCR callbacks and carries the MCP challenge through consent and to
         await fetch(base + "/.well-known/oauth-authorization-server")
       ).json(),
     ).toMatchObject({
-      scopes_supported: [...supported.split(" "), writeScope],
+      scopes_supported: [...supported.split(" "), eventScope, writeScope],
     });
     const challenge = await oauthMcp(
       new Request(audience, {
@@ -263,7 +264,7 @@ it("validates DCR callbacks and carries the MCP challenge through consent and to
       origin + "/.well-known/oauth-protected-resource/api/mcp",
     );
     const { scopes_supported: resourceScopes } = await metadata.json();
-    expect(resourceScopes).toEqual(["kimjipsa:read", writeScope]);
+    expect(resourceScopes).toEqual(["kimjipsa:read", eventScope, writeScope]);
     // MCP scope selection gives the fresh challenge priority over metadata.
     const scope =
       header?.match(/scope="([^"]+)"/)?.[1] ?? resourceScopes.join(" ");
@@ -297,18 +298,22 @@ it("validates DCR callbacks and carries the MCP challenge through consent and to
         await fetch(base + "/.well-known/oauth-authorization-server")
       ).json(),
     ).toMatchObject({
-      scopes_supported: supported.split(" "),
+      scopes_supported: [...supported.split(" "), eventScope],
     });
 
     const current = oauthProvider();
     availableWrites.mockResolvedValue(["todo"]);
     async function connect(
       writes: string[],
+      eventAccess: "read" | "write",
       client = { id: clientId, redirect: claude, label: "Claude" },
     ) {
       const verifier = "w".repeat(43);
       const params = new URLSearchParams(allScopes);
-      params.set("scope", scope);
+      params.set(
+        "scope",
+        eventAccess === "write" ? scope : scope.replace(eventScope + " ", ""),
+      );
       params.set("client_id", client.id);
       params.set("redirect_uri", client.redirect);
       const cookies = new Map<string, string>();
@@ -343,7 +348,11 @@ it("validates DCR callbacks and carries the MCP challenge through consent and to
       });
       expect(consent.status).toBe(200);
       const details = await consent.json();
-      expect(details).toMatchObject({ client: client.label, writes: ["todo"] });
+      expect(details).toMatchObject({
+        client: client.label,
+        writes: ["todo"],
+        eventAccess,
+      });
       if (client.redirect === codex) {
         expect(details.loopbackAddress).toBe("127.0.0.1:65535");
       } else {
@@ -352,7 +361,12 @@ it("validates DCR callbacks and carries the MCP challenge through consent and to
       const approval = await navigate("/interaction", {
         method: "POST",
         headers: { origin, "content-type": "application/json" },
-        body: JSON.stringify({ uid: details.uid, approve: true, writes }),
+        body: JSON.stringify({
+          uid: details.uid,
+          approve: true,
+          writes,
+          eventAccess: details.eventAccess,
+        }),
       });
       expect(approval.status).toBe(200);
       const approved = await approval.json();
@@ -393,11 +407,16 @@ it("validates DCR callbacks and carries the MCP challenge through consent and to
       database.mock.calls.filter(([query]) =>
         query.join("").includes("grant_writes"),
       );
-    const readOnly = await connect([]);
+    const readOnly = await connect([], "read");
     expect(readOnly.scope).toBe("kimjipsa:read");
     expect(writeGrants()).toHaveLength(0);
-    const connected = await connect(["todo"]);
-    expect(connected.scope).toBe("kimjipsa:read " + writeScope);
+    const calendar = await connect([], "write");
+    expect(calendar.scope).toBe("kimjipsa:read " + eventScope);
+    expect(writeGrants()).toHaveLength(0);
+    const connected = await connect(["todo"], "write");
+    expect(connected.scope).toBe(
+      "kimjipsa:read " + eventScope + " " + writeScope,
+    );
     expect(writeGrants()).toEqual([
       [expect.anything(), expect.any(String), ["todo"]],
     ]);
@@ -419,7 +438,9 @@ it("validates DCR callbacks and carries the MCP challenge through consent and to
     const enabledRefresh = await refresh(base, connected.refresh_token);
     expect(enabledRefresh.status).toBe(200);
     const enabledToken = await enabledRefresh.json();
-    expect(enabledToken.scope).toBe("kimjipsa:read " + writeScope);
+    expect(enabledToken.scope).toBe(
+      "kimjipsa:read " + eventScope + " " + writeScope,
+    );
     vi.stubEnv("MCP_OAUTH_WRITE_ENABLED", "false");
     availableWrites.mockResolvedValue([]);
     expect(await registeredClientLabel(clientId)).toBe("Claude");
@@ -496,12 +517,14 @@ it("validates DCR callbacks and carries the MCP challenge through consent and to
     });
     expect(denied.status).toBe(400);
     expect(denied.headers.get("location")).toBeNull();
-    const cliToken = await connect(["todo"], {
+    const cliToken = await connect(["todo"], "write", {
       id: cliClientId,
       redirect: codex,
       label: loopbackLabel,
     });
-    expect(cliToken.scope).toBe("kimjipsa:read " + writeScope);
+    expect(cliToken.scope).toBe(
+      "kimjipsa:read " + eventScope + " " + writeScope,
+    );
     expect((await current.AccessToken.find(cliToken.access_token))?.aud).toBe(
       audience,
     );

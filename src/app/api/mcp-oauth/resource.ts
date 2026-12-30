@@ -1,8 +1,15 @@
 import "server-only";
-import { availableWrites, writeScope } from "./write-domains";
+import {
+  availableWrites,
+  enabledWriteScopes,
+  eventWriteScope,
+  writeEnabled,
+} from "./write-domains";
 import { registerWriteTools } from "./write-tools";
 import { ipBucket, requestAllowed } from "./rate-limit";
 import { readMcpTransport } from "../mcp-read";
+import { registerListEvents } from "./events";
+import { registerEventChanges } from "./event-changes";
 import {
   claudeOrigin,
   oauthProvider,
@@ -32,7 +39,7 @@ export async function protectedResource() {
         authorization_servers: [oauthOrigin() + oauthMount],
         scopes_supported: [
           readScope,
-          ...(await availableWrites()).map(writeScope),
+          ...enabledWriteScopes(await availableWrites()),
         ],
         bearer_methods_supported: ["header"],
       },
@@ -64,7 +71,10 @@ export async function oauthMcp(request: Request) {
       authorization ?? "",
     );
     if (authorization === null) {
-      const scopes = [readScope, ...(await availableWrites()).map(writeScope)];
+      const scopes = [
+        readScope,
+        ...enabledWriteScopes(await availableWrites()),
+      ];
       return denied("bearer_missing", scopes.join(" "));
     }
     if (!bearer) return denied("bearer_invalid");
@@ -114,16 +124,19 @@ export async function oauthMcp(request: Request) {
         limit,
         cursor,
       );
-    if (!domains.length) return await readMcpTransport(request, read);
     return await readMcpTransport(
       request,
       read,
-      (server) =>
+      (server) => {
+        registerListEvents(server, grantId, accountId);
+        if (writeEnabled() && token.scopes.has(eventWriteScope))
+          registerEventChanges(server, grantId, accountId);
         registerWriteTools(server, domains, token.scopes, {
           accountId,
           grantId,
           clientId,
-        }),
+        });
+      },
       {
         token: "",
         clientId,

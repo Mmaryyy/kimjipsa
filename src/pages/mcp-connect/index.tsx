@@ -11,6 +11,7 @@ type Consent = {
   client: string;
   loopbackAddress?: string;
   account: string;
+  eventAccess: "read" | "write";
   requestedAt: number | null;
   writes?: ("todo" | "shopping")[];
 };
@@ -84,6 +85,7 @@ function McpOAuthConsent() {
         body: JSON.stringify({
           uid: consent.uid,
           approve,
+          eventAccess: consent.eventAccess,
           writes: consent.writes ?? [],
         }),
       });
@@ -118,13 +120,17 @@ function McpOAuthConsent() {
           open
           destructive={false}
           title={
-            consent.writes?.length
+            consent.eventAccess === "write" || consent.writes?.length
               ? "김집사 조회와 변경 요청을 허용할까요?"
               : "김집사 조회를 허용할까요?"
           }
           targetName={consent.client}
-          description="우리 가정의 공유 할 일, 내 개인 할 일과 미구매 장보기가 연결 앱으로 전송돼요. 연결은 최대 90일 유지돼요. 방금 직접 연결을 시작하지 않았다면 취소하세요."
-          confirmLabel={consent.writes?.length ? "권한 허용" : "조회 허용"}
+          description="우리 가정의 공유 일정과 할 일, 내 개인 일정과 할 일, 미구매 장보기가 연결 앱으로 전송돼요. 연결은 최대 90일 유지돼요. 방금 직접 연결을 시작하지 않았다면 취소하세요."
+          confirmLabel={
+            consent.eventAccess === "write" || consent.writes?.length
+              ? "권한 허용"
+              : "조회 허용"
+          }
           pending={pending}
           onConfirm={() => void decide(true)}
           onOpenChange={(open) => {
@@ -134,6 +140,12 @@ function McpOAuthConsent() {
           <Text>{consent.account}</Text>
           {consent.loopbackAddress && (
             <Text as="p">돌아갈 주소 {consent.loopbackAddress}</Text>
+          )}
+          {consent.eventAccess === "write" && (
+            <Text>
+              일정 등록과 수정을 허용해요. 연결 앱의 MCP 확인창에서 직접
+              승인해야 저장돼요.
+            </Text>
           )}
           {consent.writes?.map((domain) => (
             <Text key={domain}>
@@ -215,6 +227,9 @@ export function McpConnectionsPage({ url }: { url: string }) {
         ChatGPT 웹의 플러그인에서 사용자 지정 MCP 서버를 추가하고 아래 주소를
         붙여넣으세요. OAuth와 자동 등록(DCR)을 선택하고 Client ID와 Secret은
         비워 두세요.
+      </Text>
+      <Text>
+        일정 등록과 수정은 연결 앱에서 MCP 확인창을 지원할 때만 가능해요.
       </Text>
       <Text>{url}</Text>
       <Button onClick={() => void copy(url)}>주소 복사</Button>

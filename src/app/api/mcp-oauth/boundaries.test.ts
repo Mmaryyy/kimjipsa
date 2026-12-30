@@ -182,6 +182,7 @@ describe("MCP OAuth resource", () => {
       const response = await oauthMcp(new Request(resource));
       const scopes = [
         "kimjipsa:read",
+        "kimjipsa:events:write",
         ...domains.map((domain) => `kimjipsa:${domain}:write`),
       ];
       expect(response.status).toBe(401);
@@ -195,7 +196,7 @@ describe("MCP OAuth resource", () => {
     },
   );
 
-  it("challenges for read when the write SQL is absent", async () => {
+  it("omits todo and shopping scopes when their SQL is absent", async () => {
     vi.stubEnv("MCP_OAUTH_WRITE_ENABLED", "true");
     database.mockRejectedValueOnce(
       Object.setPrototypeOf(
@@ -207,7 +208,7 @@ describe("MCP OAuth resource", () => {
     const response = await oauthMcp(new Request(resource));
     expect(response.status).toBe(401);
     expect(response.headers.get("www-authenticate")).toContain(
-      'scope="kimjipsa:read"',
+      'scope="kimjipsa:read kimjipsa:events:write"',
     );
     expect(database).toHaveBeenCalledTimes(2);
   });
@@ -307,6 +308,62 @@ function apiResponse() {
 }
 
 describe("MCP OAuth interaction and revocation", () => {
+  it("CAL-05 요청한 일정 쓰기 범위를 같은 동의 화면에서 승인해야 연결에 저장한다", async () => {
+    vi.stubEnv("MCP_OAUTH_WRITE_ENABLED", "true");
+    interactionDetails.mockResolvedValue({
+      uid: "fixture",
+      session: { accountId: actor },
+      prompt: { name: "consent" },
+      params: {
+        client_id: "fixture",
+        scope: "kimjipsa:read kimjipsa:events:write",
+      },
+    });
+    const { res, response } = apiResponse();
+    await mcpOAuthHandler(apiRequest("interaction", "GET"), response);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ eventAccess: "write" }),
+    );
+    await mcpOAuthHandler(
+      apiRequest(
+        "interaction",
+        "POST",
+        origin,
+        '{"uid":"fixture","approve":true,"eventAccess":"read"}',
+      ),
+      response,
+    );
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(grant.save).not.toHaveBeenCalled();
+
+    grant.save.mockResolvedValue("fixture-grant");
+    interactionResult.mockResolvedValue("/api/mcp-oauth/auth/fixture");
+    await mcpOAuthHandler(
+      apiRequest(
+        "interaction",
+        "POST",
+        origin,
+        '{"uid":"fixture","approve":true,"eventAccess":"write"}',
+      ),
+      response,
+    );
+    expect(grant.addResourceScope).toHaveBeenCalledWith(
+      resource,
+      "kimjipsa:read kimjipsa:events:write",
+    );
+    expect(grant.addOIDCScope).not.toHaveBeenCalledWith(
+      "kimjipsa:events:write",
+    );
+    expect(database).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "fixture-grant",
+      actor,
+      "fixture-family",
+      "fixture",
+      "write",
+    );
+  });
+
   it("records the approved read scope on both sides of the consent check", async () => {
     const details = {
       uid: "fixture",
@@ -323,7 +380,7 @@ describe("MCP OAuth interaction and revocation", () => {
         "interaction",
         "POST",
         origin,
-        '{"uid":"fixture","approve":true}',
+        '{"uid":"fixture","approve":true,"eventAccess":"read"}',
       ),
       response,
     );
@@ -370,6 +427,7 @@ describe("MCP OAuth interaction and revocation", () => {
           JSON.stringify({
             uid: "fixture",
             approve: true,
+            eventAccess: "read",
             writes: ["todo", "shopping"],
           }),
         ),

@@ -2,6 +2,7 @@ import { z } from "zod";
 import postgres from "postgres";
 import { database, withDatabaseSavepoint } from "./store";
 
+export const eventWriteScope = "kimjipsa:events:write";
 export const writeDomains = ["todo", "shopping"] as const;
 export type WriteDomain = (typeof writeDomains)[number];
 
@@ -11,6 +12,13 @@ export function writeScope(domain: WriteDomain) {
 
 export function writeEnabled() {
   return process.env.MCP_OAUTH_WRITE_ENABLED === "true";
+}
+
+export function enabledWriteScopes(domains: WriteDomain[]) {
+  return [
+    ...(writeEnabled() ? [eventWriteScope] : []),
+    ...domains.map(writeScope),
+  ];
 }
 
 export async function availableWrites(): Promise<WriteDomain[]> {

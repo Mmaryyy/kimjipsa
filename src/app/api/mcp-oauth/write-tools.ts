@@ -6,6 +6,7 @@ import {
   cartInputSchema,
   checkoutEntrySchema,
 } from "@/entities/cart-item/index.server";
+import { readOnlyAnnotations } from "../mcp-read";
 import { database, oauthOrigin, readScope } from "./store";
 import { type WriteDomain, writeScope } from "./write-domains";
 
@@ -256,7 +257,7 @@ export function registerWriteTools(
           query: z.string().trim().max(100).default(""),
           cursor: ref.optional(),
         }),
-        annotations: { readOnlyHint: true, openWorldHint: false },
+        annotations: readOnlyAnnotations,
         scopeChallenge: requireScopes(readScope, writeScope(domain)),
       },
       async ({ query, cursor }) => {
@@ -281,7 +282,7 @@ export function registerWriteTools(
       {
         description: "이 연결에서 요청한 변경 상태를 조회합니다.",
         inputSchema: none.extend({ id: requestId }),
-        annotations: { readOnlyHint: true, openWorldHint: false },
+        annotations: readOnlyAnnotations,
         scopeChallenge: requireScopes(readScope, writeScope(domain)),
       },
       async ({ id }) => request(domain, "status", id, {}),

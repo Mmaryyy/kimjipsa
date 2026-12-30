@@ -7,7 +7,13 @@ import Provider, {
 import { z } from "zod";
 import { ipBucket, requestAllowed } from "./rate-limit";
 
-import { availableWrites, writeDomains, writeScope } from "./write-domains";
+import {
+  availableWrites,
+  enabledWriteScopes,
+  eventWriteScope,
+  writeDomains,
+  writeScope,
+} from "./write-domains";
 
 const tokenLimit = Symbol("token limit");
 import {
@@ -44,6 +50,7 @@ const clientScopes = [readScope, "offline_access"];
 const clientScope = clientScopes.join(" ");
 const registrationScopes = new Set([
   ...clientScopes,
+  eventWriteScope,
   ...writeDomains.map(writeScope),
 ]);
 const registrationPath = "/reg";
@@ -221,7 +228,7 @@ export function oauthProvider() {
           return {
             scope: [
               readScope,
-              ...(await availableWrites()).map(writeScope),
+              ...enabledWriteScopes(await availableWrites()),
             ].join(" "),
             audience: resourceUrl(),
           };
@@ -252,7 +259,7 @@ export function oauthProvider() {
         Object.assign(ctx.body, {
           scopes_supported: [
             ...clientScopes,
-            ...(await availableWrites()).map(writeScope),
+            ...enabledWriteScopes(await availableWrites()),
           ],
         });
       return;

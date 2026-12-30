@@ -24,6 +24,7 @@ import {
   splitRecurrence,
 } from "../lib/recurrence.utils";
 import { kstDate } from "../lib/dday.utils";
+import { occurrencesInRange } from "../lib/event-occurrences.utils";
 const errors = {
   unauthorized: [401, "로그인이 필요해요."],
   family_required: [403, "가정에 먼저 참여해 주세요."],
@@ -189,6 +190,7 @@ function expandEventRecords(
   start: string,
   end: string,
   upcoming = false,
+  regularLimit?: number,
 ) {
   return records.flatMap((record) => {
     const event = filterEventForRequester(record, userId);
@@ -210,7 +212,13 @@ function expandEventRecords(
               userId,
             ),
       }));
-    let occurrences = expandRecurrence(event, start, end, overrides);
+    let occurrences = expandRecurrence(
+      event,
+      start,
+      end,
+      overrides,
+      regularLimit,
+    );
     if (upcoming) {
       const today = format(new Date(), "yyyy-MM-dd", { in: tz("Asia/Seoul") });
       let horizon = end;
@@ -315,6 +323,58 @@ export function mapAgentEvents(
       (event.startDate <= range.end && event.endDate >= range.start),
   );
 }
+
+// MCP는 제목과 분류만 읽는다. 달력의 권한·반복 처리에는 빈 상세값을 넘긴다.
+const mcpDetails = recordSchema.shape.event_details
+  .unwrap()
+  .pick({ title: true, category_id: true })
+  .transform((details) => ({
+    ...details,
+    place: "",
+    memo: "",
+    celebrate_message: "",
+    dday_style: "normal" as const,
+    remind_before: null,
+  }))
+  .nullable();
+const mcpCalendar = z.object({
+  records: z.array(recordSchema.extend({ event_details: mcpDetails })),
+  exceptions: z.array(exceptionSchema.extend({ event_details: mcpDetails })),
+  categories: z.array(z.object({ id: z.uuid(), color: categoryColorSchema })),
+});
+
+export function mcpEventOccurrences(
+  raw: unknown,
+  requesterId: string,
+  { start, end, limit }: { start: string; end: string; limit: number },
+) {
+  const { records, exceptions, categories } = mcpCalendar.parse(raw);
+  const colors = new Map(categories.map(({ id, color }) => [id, color]));
+  const events = expandEventRecords(
+    records,
+    exceptions,
+    requesterId,
+    start,
+    end,
+    false,
+    limit,
+  );
+  return occurrencesInRange(events, start, end).flatMap(
+    ({ event, startDate, endDate }) =>
+      event.details
+        ? [
+            {
+              event,
+              startDate,
+              endDate,
+              title: event.details.title,
+              color: colors.get(event.details.categoryId) ?? null,
+            },
+          ]
+        : [],
+  );
+}
+
 async function nextRecurringDetail(id: string, auth?: AuthContext) {
   const today = format(new Date(), "yyyy-MM-dd", { in: tz("Asia/Seoul") });
   const events = await listEvents(auth);
