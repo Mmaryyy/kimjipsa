@@ -3,6 +3,8 @@ import { withSentryConfig } from "@sentry/nextjs/config";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  // oidc-provider는 모델 클래스 이름을 영속 저장과 검증에 사용해요.
+  serverExternalPackages: ["oidc-provider"],
   async rewrites() {
     return [
       {

@@ -4,6 +4,8 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { afterEach, expect, it, vi } from "vitest";
 import type * as OAuthStore from "./store";
+// eslint-disable-next-line boundaries/no-unknown-dependencies -- Verify the production bundler configuration.
+import nextConfig from "../../../../next.config";
 
 const { clients, requestAllowed } = vi.hoisted(() => ({
   clients: new Map<string, object>(),
@@ -32,6 +34,12 @@ const claude = "https://claude.ai/api/mcp/auth_callback";
 const chatgpt = "https://chatgpt.com/connector_platform_oauth_redirect";
 const origin = "https://mcp.example.invalid";
 afterEach(() => vi.unstubAllEnvs());
+
+it("keeps OAuth storage model names consistent across the Pages and App Router builds", () => {
+  expect(nextConfig).toMatchObject({
+    serverExternalPackages: expect.arrayContaining(["oidc-provider"]),
+  });
+});
 
 it("discovers and stores only approved DCR callbacks and enforces registration limits", async () => {
   const jwk = generateKeyPairSync("rsa", {
