@@ -8,6 +8,7 @@ export {
   notificationMessage,
   notificationEventId,
   notificationTarget,
+  projectDeadlineSummary,
 } from "./lib/notification.utils";
 export type { Notification } from "./model/notification.schema";
 export { removeCurrentPushSubscription } from "./api/subscriptions.browser";

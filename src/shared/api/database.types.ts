@@ -637,6 +637,10 @@ export type Database<
       write_cart: { Args: { payload: Json }; Returns: Json };
       write_inventory: { Args: { payload: Json }; Returns: string };
       write_inventory_meta: { Args: { payload: Json }; Returns: undefined };
+      morning_briefing_command: {
+        Args: { input?: Json; operation: string };
+        Returns: Json;
+      };
       notification_worker: {
         Args: { worker_secret: string; operation: string; input?: Json };
         Returns: Json;

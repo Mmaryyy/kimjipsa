@@ -10,7 +10,7 @@ export function vapidConfigured() {
 }
 export async function sendWebPush(
   subscription: PushSubscription,
-  payload: { id: string; body: string; url: string },
+  payload: { id: string; body: string; url: string; title?: string },
 ) {
   try {
     await webPush.sendNotification(

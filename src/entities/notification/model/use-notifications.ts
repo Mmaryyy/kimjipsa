@@ -3,13 +3,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchNotifications, markNotificationsRead } from "../api/api";
 import type { Notification } from "./notification.schema";
 export const notificationsQueryKey = ["notifications"] as const;
-export function useNotifications() {
+export function useNotifications(fresh = false) {
   return useQuery({
     queryKey: notificationsQueryKey,
     queryFn: fetchNotifications,
     staleTime: 60_000,
     refetchInterval: 60_000,
-    refetchOnMount: false,
+    refetchOnMount: fresh ? "always" : false,
+    refetchOnWindowFocus: fresh ? "always" : undefined,
     retryOnMount: false,
   });
 }

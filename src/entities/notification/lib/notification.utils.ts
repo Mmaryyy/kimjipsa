@@ -1,10 +1,21 @@
-import { eventRoutes } from "@/shared/config";
+import { eventRoutes, notificationsPath } from "@/shared/config";
 import type { Notification } from "../model/notification.schema";
 const actions = {
   event_created: "등록되었어요.",
   event_updated: "변경되었어요.",
   event_deleted: "삭제되었어요.",
 } as const;
+export function projectDeadlineSummary(payload: Notification["payload"]) {
+  const groups = payload.projectDeadlines ?? [];
+  if (!groups.length) return "";
+  return `내일 마감 · ${groups
+    .map(
+      ({ title, items }) =>
+        `${title.replace(/\s+/g, " ").trim()} ${items.length}건`,
+    )
+    .join(" · ")}`;
+}
+
 export function notificationMessage(notification: Notification) {
   if (notification.kind === "event_reminder") {
     const { eventTitle, startTime } = notification.payload;
@@ -13,6 +24,25 @@ export function notificationMessage(notification: Notification) {
     return `${title}${time} 시작 전이에요.`;
   }
   if (notification.kind === "morning_summary") {
+    const { briefing, projectDeadlines } = notification.payload;
+    if (briefing) {
+      const summary = projectDeadlineSummary(notification.payload);
+      if (!summary) return briefing.push;
+      const count = briefing.count ?? 0;
+      const limit = count === 0 ? 38 : count <= 5 ? 54 : 48;
+      const total = projectDeadlines!.reduce(
+        (sum, group) => sum + group.items.length,
+        0,
+      );
+      const shortSummary = `내일 프로젝트 마감 ${total}건이 있어요.`;
+      return (
+        [
+          `${briefing.push} ${summary}`,
+          `${briefing.push} ${shortSummary}`,
+          summary,
+        ].find((text) => Array.from(text).length <= limit) ?? shortSummary
+      );
+    }
     const { count, times, projectDeadlineTitle, projectCount } =
       notification.payload;
     const lines = [];
@@ -60,9 +90,11 @@ export function notificationEventId(payload: Notification["payload"]) {
 
 export function notificationTarget({ kind, payload }: Notification) {
   if (kind === "morning_summary")
-    return payload.projectCount && !payload.count
-      ? "/"
-      : `${eventRoutes.calendar}?date=${payload.date}&view=day`;
+    return payload.briefing
+      ? notificationsPath
+      : payload.projectCount && !payload.count
+        ? "/"
+        : `${eventRoutes.calendar}?date=${payload.date}&view=day`;
   if (payload.projectId && payload.deadlineKind) {
     const section =
       payload.deadlineKind === "task"

@@ -7,6 +7,8 @@ import {
   type Notification,
 } from "../model/notification.schema";
 
+import type { briefingDataSchema } from "./morning-briefing.utils";
+
 const reminderKinds = {
   task: "project_task_due",
   decision: "project_decision_due",
@@ -16,6 +18,7 @@ const reminderKinds = {
 
 export const scheduleSnapshotSchema = z.object({
   now: z.string(),
+  briefingVersion: z.literal(2).optional().catch(undefined),
   users: z.array(
     z.object({ id: z.uuid(), familyId: z.uuid(), morningTime: z.string() }),
   ),
@@ -43,6 +46,7 @@ export const scheduleSnapshotSchema = z.object({
       startDate: z.string(),
       endDate: z.string(),
       startTime: z.string().nullable(),
+      endTime: z.string().nullable().optional(),
       isAllDay: z.boolean(),
       remindBefore: z.number().nullable(),
       recurrence: z
@@ -60,6 +64,7 @@ export const scheduleSnapshotSchema = z.object({
             startDate: z.string(),
             endDate: z.string(),
             startTime: z.string().nullable(),
+            endTime: z.string().nullable().optional(),
             isAllDay: z.boolean(),
             remindBefore: z.number().nullable(),
           }),
@@ -68,7 +73,9 @@ export const scheduleSnapshotSchema = z.object({
     }),
   ),
 });
-export type ScheduleSnapshot = z.infer<typeof scheduleSnapshotSchema>;
+export type ScheduleSnapshot = z.infer<typeof scheduleSnapshotSchema> & {
+  briefingData?: z.infer<typeof briefingDataSchema>;
+};
 export type ScheduledNotification = {
   key: string;
   userId: string;
@@ -157,12 +164,14 @@ export function scheduledNotifications(
         });
       }
       if (
-        todaysEvents.length ||
-        deadlines.some(
-          (item) =>
-            item.date === today &&
-            (item.kind !== "task" || item.assigneeKind !== "unassigned"),
-        )
+        !snapshot.briefingVersion &&
+        !snapshot.briefingData &&
+        (todaysEvents.length ||
+          deadlines.some(
+            (item) =>
+              item.date === today &&
+              (item.kind !== "task" || item.assigneeKind !== "unassigned"),
+          ))
       ) {
         const times = todaysEvents
           .map((event) => {
