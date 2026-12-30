@@ -148,6 +148,32 @@ end;
 $$;
 revoke all on function private.validate_morning_briefing(jsonb,jsonb) from public, anon, authenticated;
 
+create function private.morning_briefing_project_deadlines(family uuid, recipient uuid, due_date date, covered jsonb default null)
+returns jsonb language sql stable set search_path = '' as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', group_id, 'title', group_title, 'items', items)
+    order by group_title, group_id), '[]'::jsonb)
+  from (
+    select d."projectId" as group_id, d."projectTitle" as group_title,
+      jsonb_agg(jsonb_build_object('id', d.id, 'kind', d.kind, 'title', d.title)
+        order by d.kind, d.title, d.id) as items
+    from private.project_deadlines(family, due_date, due_date) d
+    where (d.kind = 'task' and d."assigneeKind" = 'unassigned'
+      or private.project_deadline_recipient(d.kind, d."assigneeKind", d."assigneeId", recipient))
+      and (covered is null or exists(
+        select from jsonb_array_elements(covered) project
+        cross join lateral jsonb_array_elements(project->'items') item
+        where project->>'id' = d."projectId"::text and item->>'id' = d.id::text and item->>'kind' = d.kind))
+      and not exists(select from private.notification_schedule_log l
+        where l.dedupe_key = 'project:' || recipient || ':' || d.kind || ':' || d.id || ':' || due_date)
+      and (d.kind <> 'task' or not exists(
+        select from public.project_decisions decision join private.notification_schedule_log l
+          on l.dedupe_key = 'project:' || recipient || ':decision:' || decision.id || ':' || due_date
+        where decision.family_id = family and decision.task_id = d.id))
+    group by d."projectId", d."projectTitle"
+  ) groups;
+$$;
+revoke all on function private.morning_briefing_project_deadlines(uuid, uuid, date, jsonb) from public, anon, authenticated;
+
 create function private.morning_briefing_tick(operation text, input jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -227,6 +253,8 @@ begin
           where not exists(select from public.todos t where t.id = r.id::uuid
             and t.family_id = target_family and t.owner_id = target_user and t.visibility = 'private'))
       then payload := private.morning_briefing_redacted(payload); end if;
+      payload := payload || jsonb_build_object('projectDeadlines',
+        private.morning_briefing_project_deadlines(target_family, target_user, day + 1));
       insert into public.notifications(user_id, family_id, kind, payload)
       values (target_user, target_family, 'morning_summary', payload) returning id into notification_id;
       insert into private.notification_schedule_log(dedupe_key, notification_id) values (key, notification_id);
@@ -314,7 +342,9 @@ begin
     if exists(select from private.notification_schedule_log l where l.dedupe_key = dedupe) then continue; end if;
     insert into public.notifications(user_id, family_id, kind, payload)
       values(candidate.id, candidate.family_id, 'morning_summary',
-        private.morning_briefing_redacted(jsonb_build_object('date', candidate.date))) returning id into scheduled_id;
+        private.morning_briefing_redacted(jsonb_build_object('date', candidate.date, 'projectDeadlines',
+          private.morning_briefing_project_deadlines(candidate.family_id, candidate.id, candidate.date + 1))))
+        returning id into scheduled_id;
     insert into private.notification_schedule_log(dedupe_key, notification_id) values (dedupe, scheduled_id);
     processed := processed + 1;
   end loop;
@@ -389,6 +419,19 @@ begin
       if not found or not private.notification_occurrence_valid(target_event.id, input->'payload'->>'occurrenceDate')
         then return 'null'::jsonb; end if;
     elsif notification_kind in ('project_task_due', 'project_decision_due', 'project_reservation_due') then
+      -- Use the same lock as briefing publication before either path records coverage.
+      perform pg_advisory_xact_lock(hashtextextended(
+        'morning:' || target_user || ':' || ((input->'payload'->>'date')::date - 1), 5));
+      if exists(
+        select from private.notification_schedule_log l
+        join public.notifications n on n.id = l.notification_id
+        cross join lateral jsonb_array_elements(n.payload->'projectDeadlines') p
+        cross join lateral jsonb_array_elements(p->'items') item
+        where l.dedupe_key = 'morning:' || target_user || ':' || ((input->'payload'->>'date')::date - 1)
+          and n.user_id = target_user and n.family_id = target_family
+          and item->>'id' = input->'payload'->>'projectItemId'
+          and item->>'kind' = input->'payload'->>'deadlineKind'
+      ) then return 'null'::jsonb; end if;
       select d.* into deadline
       from private.project_deadlines(target_family, (input->'payload'->>'date')::date,
         (input->'payload'->>'date')::date) d
@@ -431,13 +474,18 @@ begin
       returning id into notification_id;
     insert into private.notification_schedule_log(dedupe_key, notification_id) values (dedupe, notification_id);
     return to_jsonb(notification_id);
-  elsif operation in ('claim_push', 'claim_briefing_push') then
+  elsif operation in ('claim_push', 'claim_briefing_push', 'claim_project_push') then
     -- Refresh project content at claim time and retain successful device claims on retries.
     with candidates as (
       select n.id, case
         when n.kind = 'morning_summary' and n.payload ? 'briefing' then
-          case when private.morning_briefing_shared(n.family_id, n.payload) then n.payload - 'personal' - 'personalEventIds' - 'personalTodoIds' - 'personalOccurrences'
-            else private.morning_briefing_redacted(n.payload) end
+          (case when private.morning_briefing_shared(n.family_id, n.payload)
+            then n.payload - 'personal' - 'personalEventIds' - 'personalTodoIds' - 'personalOccurrences'
+            else private.morning_briefing_redacted(n.payload) end)
+          || case when n.payload ? 'projectDeadlines' then jsonb_build_object('projectDeadlines',
+            private.morning_briefing_project_deadlines(n.family_id, n.user_id,
+              (n.payload->>'date')::date + 1, n.payload->'projectDeadlines'))
+            else '{}'::jsonb end
         when n.kind = 'morning_summary' then
           (n.payload - 'projectDeadlineTitle' - 'projectCount') || coalesce(
             private.project_morning_summary(n.family_id, n.user_id, (n.payload->>'date')::date), '{}')
@@ -455,7 +503,9 @@ begin
       ) d on true
       where u.push_enabled and n.created_at > now() - interval '5 minutes'
         and (input->>'notificationId' is null or n.id = (input->>'notificationId')::uuid)
-        and (operation = 'claim_push' or (n.kind = 'morning_summary' and n.payload ? 'briefing'))
+        and (operation = 'claim_push'
+          or (operation = 'claim_briefing_push' and n.kind = 'morning_summary' and n.payload ? 'briefing')
+          or (operation = 'claim_project_push' and n.kind in ('project_task_due', 'project_decision_due', 'project_reservation_due')))
         and (n.kind <> 'event_reminder' or exists(select 1 from public.events e
           where e.id = (n.payload->>'eventId')::uuid and e.family_id = n.family_id
             and (e.visibility = 'shared' or e.owner_id = n.user_id)

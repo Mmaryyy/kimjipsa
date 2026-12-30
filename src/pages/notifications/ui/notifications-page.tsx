@@ -9,6 +9,7 @@ import {
   useNotifications,
   useMarkNotificationsRead,
   notificationMessage,
+  projectDeadlineSummary,
   notificationTarget,
   type Notification,
 } from "@/entities/notification";
@@ -85,6 +86,9 @@ function NotificationRow({
                     오늘의 브리핑
                   </Text>
                   {briefing.opening}
+                  {notification.payload.projectDeadlines?.length
+                    ? `\n${projectDeadlineSummary(notification.payload)}`
+                    : null}
                 </>
               ) : (
                 notificationMessage(notification)
@@ -263,6 +267,24 @@ function NotificationsList({
               </ListRow>
             ))}
           </List>
+          {selected.payload.projectDeadlines?.map((group) => (
+            <section key={group.id}>
+              <GroupLabel>
+                내일 마감 · {group.title} {group.items.length}건
+              </GroupLabel>
+              <List>
+                {group.items.map((item) => (
+                  <ListRow key={`${item.kind}:${item.id}`}>
+                    <Text as="p">
+                      {item.title}
+                      {item.kind === "reservation_cancel" && " · 무료 취소"}
+                      {item.kind === "reservation_payment" && " · 결제"}
+                    </Text>
+                  </ListRow>
+                ))}
+              </List>
+            </section>
+          ))}
         </section>
       ) : (
         content

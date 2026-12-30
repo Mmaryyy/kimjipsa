@@ -213,6 +213,7 @@ drop function private.redact_morning_briefings();
 drop function public.morning_briefing_command(text,jsonb);
 drop function private.morning_briefing_tick(text,jsonb);
 drop function private.morning_briefing_data();
+drop function private.morning_briefing_project_deadlines(uuid,uuid,date,jsonb);
 drop function private.morning_briefing_shared(uuid,jsonb);
 drop function private.publish_morning_briefing_fallback(uuid);
 drop function private.morning_briefing_redacted(jsonb);

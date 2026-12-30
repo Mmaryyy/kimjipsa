@@ -8,6 +8,7 @@ import { notificationSchema } from "../model/notification.schema";
 import { pushSubscriptionSchema } from "../model/push-subscription.schema";
 import {
   type ScheduleSnapshot,
+  type ScheduledNotification,
   scheduleSnapshotSchema,
   scheduledNotifications,
   scheduleLookbackMs,
@@ -42,12 +43,14 @@ function workerClient() {
     return data;
   };
 }
-export async function dispatchPendingPush(briefingOnly = false) {
+export async function dispatchPendingPush(
+  scope: "all" | "briefing" | "project" = "all",
+) {
   if (!vapidConfigured()) return;
   const rpc = workerClient();
   const claimed = z
     .array(z.unknown())
-    .parse(await rpc(briefingOnly ? "claim_briefing_push" : "claim_push"));
+    .parse(await rpc(scope === "all" ? "claim_push" : `claim_${scope}_push`));
   const entrySchema = notificationSchema.extend({
     subscriptions: z.array(pushSubscriptionSchema),
   });
@@ -103,8 +106,17 @@ export async function runScheduledNotifications(
     ...current,
     events: [...events.values()],
   });
-  for (const candidate of candidates) await rpc("schedule", candidate);
-  await dispatchPendingPush();
+  const projectReminders: ScheduledNotification[] = [];
+  for (const candidate of candidates) {
+    if (current.briefingVersion && candidate.kind.startsWith("project_"))
+      projectReminders.push(candidate);
+    else await rpc("schedule", candidate);
+  }
+  try {
+    await dispatchPendingPush();
+  } catch {
+    console.error("notification_push_dispatch_failed");
+  }
   let published = 0;
   if (current.briefingVersion) {
     let briefings: ReturnType<typeof morningBriefings> | undefined;
@@ -134,7 +146,7 @@ export async function runScheduledNotifications(
       }
     }
     try {
-      if (published) await dispatchPendingPush(true);
+      if (published) await dispatchPendingPush("briefing");
       if (briefings)
         await rpc(
           "briefing_prepare",
@@ -145,5 +157,17 @@ export async function runScheduledNotifications(
       console.error("morning_briefing_dispatch_or_prepare_failed");
     }
   }
-  return { scheduled: candidates.length + published };
+  let scheduledProjects = 0;
+  for (const candidate of projectReminders) {
+    const inserted = await rpc("schedule", candidate);
+    if (typeof inserted === "string") scheduledProjects++;
+  }
+  if (scheduledProjects) await dispatchPendingPush("project");
+  return {
+    scheduled:
+      candidates.length -
+      projectReminders.length +
+      scheduledProjects +
+      published,
+  };
 }

@@ -41,6 +41,21 @@ export const notificationSchema = z.object({
             )),
       )
       .optional(),
+    projectDeadlines: z
+      .array(
+        z.object({
+          id: z.uuid(),
+          title: z.string(),
+          items: z.array(
+            z.object({
+              id: z.uuid(),
+              title: z.string(),
+              kind: projectDeadlineKind,
+            }),
+          ),
+        }),
+      )
+      .optional(),
     personal: z.array(z.string()).optional(),
     eventId: z.uuid().optional(),
     occurrenceDate: z.iso.date().optional(),

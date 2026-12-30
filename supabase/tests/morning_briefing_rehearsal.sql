@@ -6,6 +6,13 @@ declare
   member record;
   event_id uuid := gen_random_uuid();
   todo_id uuid := gen_random_uuid();
+  fixture_project uuid := gen_random_uuid();
+  fixture_task uuid := gen_random_uuid();
+  other_member uuid;
+  legacy_task uuid := gen_random_uuid();
+  legacy_notice jsonb;
+  legacy_candidate jsonb;
+  task_candidate jsonb;
   notice_id uuid := gen_random_uuid();
   fixture jsonb := '{"briefing":{"push":"비공개 전 시험제목","opening":"AI 시험제목 재서술","paragraphs":["시험제목 상세"],"source":"ai","count":1}}';
   model jsonb := '{"limit":54,"sample":[{"count":1,"items":[{"title":"시험 일정"}]}],"required":{"push":[1],"opening":[1]}}';
@@ -33,7 +40,7 @@ begin
     or not has_function_privilege('private.publish_morning_briefing_fallback(uuid)', 'execute') then
     raise exception 'SQL Editor role lacks execute on private briefing functions';
   end if;
-  foreach source_table in array array['public.events'::regclass,'public.event_exceptions'::regclass,'public.todos'::regclass,'public.notifications'::regclass] loop
+  foreach source_table in array array['public.events'::regclass,'public.event_exceptions'::regclass,'public.todos'::regclass,'public.notifications'::regclass,'public.projects'::regclass,'public.project_tasks'::regclass] loop
     if not (has_table_privilege(source_table, 'select') and has_table_privilege(source_table, 'insert')
       and has_table_privilege(source_table, 'update') and has_table_privilege(source_table, 'delete')) then
       raise exception 'SQL Editor role lacks fixture permissions on %', source_table;
@@ -112,6 +119,33 @@ begin
     if not exists(select from jsonb_array_elements(private.morning_briefing_data()) d where d->>'id' = todo_id::text
       and d->>'ownerId' = member.user_id::text) then raise exception 'Private briefing input lacks ownership'; end if;
     if not exists(select from private.notification_schedule_log where dedupe_key = schedule_key) then
+      insert into public.projects(id,family_id,title)
+        values(fixture_project,member.family_id,'결혼 준비 시험');
+      insert into public.project_tasks(id,family_id,project_id,title,assignee_kind,due_on)
+        values(fixture_task,member.family_id,fixture_project,'스냅 작가 확정','together',kst::date + 1),
+          (gen_random_uuid(),member.family_id,fixture_project,'식사 메뉴 확정','unassigned',kst::date + 1);
+      select m.user_id into other_member from public.memberships m
+        where m.family_id = member.family_id and m.user_id <> member.user_id limit 1;
+      if found then
+        insert into public.project_tasks(id,family_id,project_id,title,assignee_kind,assignee_id,due_on)
+          values(gen_random_uuid(),member.family_id,fixture_project,'다른 구성원 몫','member',other_member,kst::date + 1);
+      end if;
+      task_candidate := jsonb_build_object(
+        'userId',member.user_id,'familyId',member.family_id,'kind','project_task_due',
+        'key','project:' || member.user_id || ':task:' || fixture_task || ':' || (kst::date + 1),
+        'payload',jsonb_build_object('date',kst::date + 1,'projectItemId',fixture_task,'deadlineKind','task'));
+      if has_schema_privilege('vault', 'usage') and has_table_privilege((select c.oid from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'vault' and c.relname = 'decrypted_secrets'), 'select') then
+        select decrypted_secret into secret from vault.decrypted_secrets where name = 'cron_secret';
+      end if;
+      if secret is not null and secret <> '' then
+        insert into public.project_tasks(id,family_id,project_id,title,assignee_kind,due_on)
+          values(legacy_task,member.family_id,fixture_project,'이미 안내한 마감','together',kst::date + 1);
+        legacy_candidate := task_candidate || jsonb_build_object(
+          'key','project:' || member.user_id || ':task:' || legacy_task || ':' || (kst::date + 1),
+          'payload',(task_candidate->'payload') || jsonb_build_object('projectItemId',legacy_task));
+        legacy_notice := public.notification_worker(secret,'schedule',legacy_candidate);
+        if jsonb_typeof(legacy_notice) is distinct from 'string' then raise exception 'Uncovered deadline was lost'; end if;
+      end if;
       candidate := jsonb_build_array(jsonb_build_object(
         'userId', member.user_id, 'familyId', member.family_id, 'date', kst::date, 'due', kst at time zone 'Asia/Seoul',
         'briefing', fixture->'briefing', 'personal', jsonb_build_array('개인 시험 할 일'),
@@ -124,17 +158,31 @@ begin
       if not exists(select from public.notifications where id = fixture_notice and user_id = member.user_id
         and payload->'personal' = '["개인 시험 할 일"]'::jsonb and payload->'briefing'->>'source' = 'rules')
       then raise exception 'Personal detail or rules fallback was not saved correctly'; end if;
-      if has_schema_privilege('vault', 'usage') and has_table_privilege((select c.oid from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'vault' and c.relname = 'decrypted_secrets'), 'select')
-        and has_table_privilege('public.push_subscriptions', 'insert') then
-        select decrypted_secret into secret from vault.decrypted_secrets where name = 'cron_secret';
-      end if;
+      if not exists(select from public.notifications n
+        cross join lateral jsonb_array_elements(n.payload->'projectDeadlines') p
+        where n.id = fixture_notice and p->>'id' = fixture_project::text
+          and jsonb_array_length(p->'items') = 2 and p->'items' @> jsonb_build_array(jsonb_build_object('id',fixture_task)))
+        then raise exception 'Project deadline grouping or legacy deduplication failed'; end if;
       if secret is not null and secret <> '' then
+        if public.notification_worker(secret,'schedule',task_candidate) <> 'null'::jsonb
+          or not exists(select from public.notifications where id = (legacy_notice #>> '{}')::uuid)
+          then raise exception 'Covered deadline produced a separate row or existing notice disappeared'; end if;
+      end if;
+      if secret is not null and secret <> '' and has_table_privilege('public.push_subscriptions', 'insert') then
         insert into public.push_subscriptions(user_id,endpoint,keys)
           values(member.user_id,endpoint,jsonb_build_object('auth',repeat('a',22),'p256dh',repeat('a',87)));
         probe := jsonb_build_object('notificationId', fixture_notice, 'endpoint', endpoint);
+        if other_member is not null then
+          update public.project_tasks set assignee_kind = 'member', assignee_id = other_member where id = fixture_task;
+        end if;
         claimed := public.notification_worker(secret,'claim_briefing_push',probe);
+        if other_member is not null and exists(
+          select from jsonb_array_elements(claimed->0->'payload'->'projectDeadlines') p
+          where p->>'id' = fixture_project::text and p->'items' @> jsonb_build_array(jsonb_build_object('id', fixture_task))
+        ) then raise exception 'Push included a reassigned deadline'; end if;
         if jsonb_array_length(claimed) <> 1 or claimed->0->'payload' ? 'personal'
           or claimed->0->'payload' ? 'personalTodoIds'
+          or not claimed->0->'payload'->'projectDeadlines' @> jsonb_build_array(jsonb_build_object('id',fixture_project))
           or claimed->0->'subscriptions'->0->>'endpoint' is distinct from endpoint
           or public.notification_worker(secret,'claim_briefing_push',probe) <> '[]'::jsonb
           then raise exception 'Push scope, personal stripping or device deduplication failed'; end if;
@@ -184,7 +232,8 @@ begin
   exception when sqlstate 'ZB001' then
     null;
   end;
-  if exists(select from public.event_exceptions where event_exceptions.event_id = rehearsal.event_id)
+  if exists(select from public.projects where id = fixture_project)
+    or exists(select from public.event_exceptions where event_exceptions.event_id = rehearsal.event_id)
     or exists(select from public.events where id = event_id)
     or exists(select from public.todos where id = todo_id)
     or exists(select from public.notifications where id in (notice_id,fixture_notice)) then

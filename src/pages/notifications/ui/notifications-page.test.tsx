@@ -212,6 +212,16 @@ it("브리핑의 본인 개인 항목은 알림을 읽고 전체 브리핑을 �
           source: "rules",
         },
         personal: ["본인 개인 일정"],
+        projectDeadlines: [
+          {
+            id: "wedding",
+            title: "결혼 준비",
+            items: [
+              { id: "photographer", title: "스냅 작가 확정", kind: "task" },
+              { id: "menu", title: "식사 메뉴 확정", kind: "task" },
+            ],
+          },
+        ],
       },
     },
   ];
@@ -219,12 +229,16 @@ it("브리핑의 본인 개인 항목은 알림을 읽고 전체 브리핑을 �
   useNotifications.mockReturnValue({ data, refetch });
   render(<NotificationsPage />);
   const row = screen.getByRole("button", { name: /오늘의 브리핑.*공유 요약/ });
+  expect(row).toHaveTextContent("내일 마감 · 결혼 준비 2건");
+  expect(screen.queryByText("스냅 작가 확정")).toBeNull();
   expect(screen.queryByText("본인 개인 일정")).toBeNull();
   fireEvent.click(row);
   expect(
     await screen.findByRole("dialog", { name: "오늘의 브리핑" }),
   ).toBeVisible();
   expect(screen.getByText("본인 개인 일정")).toBeVisible();
+  expect(screen.getByText("스냅 작가 확정")).toBeVisible();
+  expect(screen.getByText("식사 메뉴 확정")).toBeVisible();
   expect(mutateAsync).toHaveBeenCalledWith({ id: "notice" });
   fireEvent.click(screen.getByRole("button", { name: "‹ 알림" }));
   expect(screen.queryByText("본인 개인 일정")).toBeNull();
