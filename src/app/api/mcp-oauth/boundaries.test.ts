@@ -3,16 +3,25 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mcpOAuthHandler } from "./handler";
 import { oauthMcp } from "./resource";
+import { readMcpTransport } from "../mcp-read";
 
-const { find, interactionDetails, requestAllowed, readPage, database, revoke } =
-  vi.hoisted(() => ({
-    find: vi.fn(),
-    interactionDetails: vi.fn(),
-    requestAllowed: vi.fn(),
-    readPage: vi.fn(),
-    database: vi.fn(),
-    revoke: vi.fn(),
-  }));
+const {
+  find,
+  interactionDetails,
+  requestAllowed,
+  readPage,
+  database,
+  revoke,
+  registeredClientLabel,
+} = vi.hoisted(() => ({
+  find: vi.fn(),
+  interactionDetails: vi.fn(),
+  requestAllowed: vi.fn(),
+  readPage: vi.fn(),
+  database: vi.fn(),
+  revoke: vi.fn(),
+  registeredClientLabel: vi.fn(),
+}));
 const grant = {
   addOIDCScope: vi.fn(),
   addResourceScope: vi.fn(),
@@ -25,7 +34,8 @@ const actor = "fixture-actor";
 
 vi.mock("server-only", () => ({}));
 vi.mock("./provider", () => ({
-  registeredClientLabel: async () => "Claude",
+  claudeOrigin: "https://claude.ai",
+  registeredClientLabel,
   oauthProvider: () => ({
     AccessToken: { find },
     interactionDetails,
@@ -83,10 +93,12 @@ vi.mock("../mcp-read", () => ({ readMcpTransport: vi.fn() }));
 beforeEach(() => {
   vi.resetAllMocks();
   requestAllowed.mockResolvedValue(true);
+  registeredClientLabel.mockResolvedValue("Claude");
   database.mockResolvedValue([{ user_id: actor }]);
   readPage.mockResolvedValue({ status: "ok" });
   find.mockResolvedValue({
     accountId: actor,
+    clientId: "fixture-client",
     grantId: "fixture-grant",
     aud: resource,
     scopes: new Set(["kimjipsa:read"]),
@@ -97,6 +109,28 @@ describe("MCP OAuth resource", () => {
   const headers = {
     Authorization: "Bearer fixture-token-not-a-real-credential",
   };
+
+  it("accepts the hosted Claude Origin only with an authenticated Claude client", async () => {
+    vi.mocked(readMcpTransport).mockResolvedValue(
+      new Response(null, { status: 200 }),
+    );
+    const request = (origin: string, authenticated = true) =>
+      new Request(resource, {
+        method: "POST",
+        headers: { Origin: origin, ...(authenticated ? headers : {}) },
+      });
+    const claude = "https://claude.ai";
+    expect((await oauthMcp(request(claude, false))).status).toBe(401);
+    expect((await oauthMcp(request("null"))).status).toBe(403);
+    expect(
+      (await oauthMcp(request("https://other.example.invalid"))).status,
+    ).toBe(403);
+    registeredClientLabel.mockResolvedValueOnce("ChatGPT");
+    expect((await oauthMcp(request(claude))).status).toBe(403);
+    expect(readMcpTransport).not.toHaveBeenCalled();
+    expect((await oauthMcp(request(claude))).status).toBe(200);
+    expect(registeredClientLabel).toHaveBeenCalledWith("fixture-client");
+  });
 
   it("challenges a request without a token", async () => {
     const response = await oauthMcp(new Request(resource));

@@ -1,7 +1,12 @@
 import "server-only";
 import { ipBucket, requestAllowed } from "./rate-limit";
 import { readMcpTransport } from "../mcp-read";
-import { oauthProvider, resourceUrl } from "./provider";
+import {
+  claudeOrigin,
+  oauthProvider,
+  registeredClientLabel,
+  resourceUrl,
+} from "./provider";
 import {
   oauthEnabled,
   oauthMount,
@@ -37,7 +42,7 @@ export async function oauthMcp(request: Request) {
   if (!oauthEnabled()) return new Response(null, { status: 404, headers });
   try {
     const origin = request.headers.get("origin");
-    if (origin && origin !== oauthOrigin())
+    if (origin !== null && origin !== oauthOrigin() && origin !== claudeOrigin)
       return new Response(null, { status: 403, headers });
     const denied = () =>
       new Response(null, {
@@ -71,6 +76,11 @@ export async function oauthMcp(request: Request) {
       !oauthUsers().includes(token.accountId)
     )
       return denied();
+    if (
+      origin === claudeOrigin &&
+      (await registeredClientLabel(token.clientId)) !== "Claude"
+    )
+      return new Response(null, { status: 403, headers });
     const { accountId, grantId } = token;
     const active = await readPage("todos", grantId, accountId, 0);
     if (

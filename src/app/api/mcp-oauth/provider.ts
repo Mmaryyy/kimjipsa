@@ -30,7 +30,8 @@ const clientsSchema = z.object({
   claude: clientSettings.optional(),
   chatgpt: clientSettings.optional(),
 });
-const claudeRedirect = "https://claude.ai/api/mcp/auth_callback";
+export const claudeOrigin = "https://claude.ai";
+const claudeRedirect = claudeOrigin + "/api/mcp/auth_callback";
 const chatgptRedirect = "https://chatgpt.com/connector_platform_oauth_redirect";
 const fixedChatgptRedirect =
   /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]+$/;
