@@ -164,6 +164,12 @@ async function interaction(req: NextApiRequest, res: NextApiResponse) {
       resourceUrl(),
       [readScope, ...domainScopes].join(" "),
     );
+    const declined = refreshedWrites.filter(
+      (domain) => !approved.includes(domain),
+    );
+    // Record declined scopes so the provider can finish consent without granting them.
+    if (declined.length)
+      grant.rejectResourceScope(resourceUrl(), declined.map(writeScope));
     // oidc-provider checks requested server scopes separately from resource scopes.
     const scopes = String(refreshed.params.scope).split(" ");
     for (const scope of [readScope, "offline_access"]) {

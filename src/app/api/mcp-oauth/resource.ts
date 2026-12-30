@@ -49,13 +49,13 @@ export async function oauthMcp(request: Request) {
     const origin = request.headers.get("origin");
     if (origin !== null && origin !== oauthOrigin() && origin !== claudeOrigin)
       return new Response(null, { status: 403, headers });
-    function denied(reason: string) {
+    function denied(reason: string, scope = readScope) {
       console.warn("mcp_oauth_denied " + reason);
       return new Response(null, {
         status: 401,
         headers: {
           ...headers,
-          "WWW-Authenticate": `Bearer resource_metadata="${oauthOrigin() + resourceMetadataPath}", scope="${readScope}"`,
+          "WWW-Authenticate": `Bearer resource_metadata="${oauthOrigin() + resourceMetadataPath}", scope="${scope}"`,
         },
       });
     }
@@ -63,10 +63,11 @@ export async function oauthMcp(request: Request) {
     const bearer = /^Bearer ([A-Za-z0-9_-]{20,512})$/i.exec(
       authorization ?? "",
     );
-    if (!bearer)
-      return denied(
-        authorization === null ? "bearer_missing" : "bearer_invalid",
-      );
+    if (authorization === null) {
+      const scopes = [readScope, ...(await availableWrites()).map(writeScope)];
+      return denied("bearer_missing", scopes.join(" "));
+    }
+    if (!bearer) return denied("bearer_invalid");
     if (
       !(await requestAllowed(
         ipBucket("bearer", request.headers.get("x-forwarded-for")),
