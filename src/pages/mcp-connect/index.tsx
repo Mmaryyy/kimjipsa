@@ -9,11 +9,16 @@ const api = "/api/mcp-oauth";
 type Consent = {
   uid: string;
   client: string;
+  loopbackAddress?: string;
   account: string;
   requestedAt: number | null;
   writes?: ("todo" | "shopping")[];
 };
 type Connection = { id: string; client: string; approvedAt: string };
+
+function formatConnectionTime(value: string | number) {
+  return new Date(value).toLocaleString("ko-KR");
+}
 
 function subscribeToFragment(notify: () => void) {
   window.addEventListener("hashchange", notify);
@@ -127,6 +132,9 @@ function McpOAuthConsent() {
           }}
         >
           <Text>{consent.account}</Text>
+          {consent.loopbackAddress && (
+            <Text as="p">돌아갈 주소 {consent.loopbackAddress}</Text>
+          )}
           {consent.writes?.map((domain) => (
             <Text key={domain}>
               {domain === "todo" ? "공유 할 일과 내 개인 할 일" : "장보기"} 변경
@@ -137,9 +145,7 @@ function McpOAuthConsent() {
             </Text>
           ))}
           {consent.requestedAt && (
-            <Text>
-              요청 시각 {new Date(consent.requestedAt).toLocaleString("ko-KR")}
-            </Text>
+            <Text>요청 시각 {formatConnectionTime(consent.requestedAt)}</Text>
           )}
         </ConfirmDialog>
       )}
@@ -194,6 +200,8 @@ export function McpConnectionsPage({ url }: { url: string }) {
       setPending(false);
     }
   }
+  const claudeCodeCommand = `claude mcp add --scope user --transport http kimjipsa ${url}`;
+  const codexCommand = `codex mcp add kimjipsa --url ${url}`;
   return (
     <main className="mx-auto grid max-w-lg gap-4 p-6">
       <Text as="h1">MCP 연결 방법</Text>
@@ -208,16 +216,50 @@ export function McpConnectionsPage({ url }: { url: string }) {
         붙여넣으세요. OAuth와 자동 등록(DCR)을 선택하고 Client ID와 Secret은
         비워 두세요.
       </Text>
-      <Text>연결할 때 김집사에 로그인하고 조회를 허용하세요.</Text>
       <Text>{url}</Text>
       <Button onClick={() => void copy(url)}>주소 복사</Button>
+      <Text as="h2">Claude Code CLI</Text>
+      <Text>터미널에서 아래 명령을 차례대로 실행하세요.</Text>
+      <Text>
+        <code>{claudeCodeCommand}</code>
+      </Text>
+      <Button variant="gray" onClick={() => void copy(claudeCodeCommand)}>
+        Claude Code 등록 명령 복사
+      </Button>
+      <Text>
+        <code>claude mcp login kimjipsa</code>
+      </Text>
+      <Text as="h2">Codex CLI</Text>
+      <Text>
+        <code>{codexCommand}</code>
+      </Text>
+      <Button variant="gray" onClick={() => void copy(codexCommand)}>
+        Codex 등록 명령 복사
+      </Button>
+      <Text>등록할 때 로그인 창이 열리지 않으면 아래 명령을 실행하세요.</Text>
+      <Text>
+        <code>codex mcp login kimjipsa</code>
+      </Text>
+      <Text>
+        브라우저에서 김집사에 로그인하고 조회를 허용하세요. 변경 요청 권한이
+        표시되면 함께 허용할 수 있어요.
+      </Text>
+      <Text>
+        CLI 연결은 동의 화면에 ‘로컬 앱 (이름 미확인)’으로 표시돼요. 방금
+        터미널에서 시작한 연결인지 확인하세요.
+      </Text>
       <Text role="status">{message}</Text>
       {connections.map((connection) => (
         <div
           key={connection.id}
           className="flex items-center justify-between gap-2"
         >
-          <Text>{connection.client}</Text>
+          <div>
+            <Text as="p">{connection.client}</Text>
+            <Text as="p">
+              허용 시각 {formatConnectionTime(connection.approvedAt)}
+            </Text>
+          </div>
           <Button variant="gray" onClick={() => setTarget(connection)}>
             연결 해제
           </Button>
@@ -234,7 +276,13 @@ export function McpConnectionsPage({ url }: { url: string }) {
         confirmLabel="연결 해제"
         onConfirm={() => void revoke()}
         pending={pending}
-      />
+      >
+        {target && (
+          <Text as="p">
+            허용 시각 {formatConnectionTime(target.approvedAt)}
+          </Text>
+        )}
+      </ConfirmDialog>
     </main>
   );
 }

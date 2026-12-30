@@ -37,6 +37,7 @@ const actor = "fixture-actor";
 vi.mock("server-only", () => ({}));
 vi.mock("./provider", () => ({
   claudeOrigin: "https://claude.ai",
+  registeredClientDetails: async () => ({ label: "Claude" }),
   registeredClientLabel,
   oauthProvider: () => ({
     AccessToken: { find },

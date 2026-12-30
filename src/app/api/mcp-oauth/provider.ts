@@ -37,6 +37,9 @@ const claudeRedirect = claudeOrigin + "/api/mcp/auth_callback";
 const chatgptRedirect = "https://chatgpt.com/connector_platform_oauth_redirect";
 const fixedChatgptRedirect =
   /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]+$/;
+const loopbackRedirect =
+  /^http:\/\/((?:localhost|127\.0\.0\.1):([1-9][0-9]{0,4}))\/callback$/;
+const loopbackClientLabel = "로컬 앱 (이름 미확인)";
 const clientScopes = [readScope, "offline_access"];
 const clientScope = clientScopes.join(" ");
 const registrationScopes = new Set([
@@ -54,6 +57,17 @@ export function clientLabel(redirect: string | undefined, fixed = false) {
     (fixed && redirect && fixedChatgptRedirect.test(redirect))
   )
     return "ChatGPT";
+}
+
+function loopbackAddress(redirect: string) {
+  const match = loopbackRedirect.exec(redirect);
+  if (match?.[0] === redirect && Number(match[2]) <= 65535) return match[1];
+}
+
+function registrationLabel(redirect: string) {
+  return loopbackAddress(redirect)
+    ? loopbackClientLabel
+    : clientLabel(redirect);
 }
 
 function oauthClients(): ClientMetadata[] {
@@ -86,8 +100,8 @@ function oauthClients(): ClientMetadata[] {
 }
 
 const registrationMetadata = z.object({
-  redirect_uris: z.tuple([z.enum([claudeRedirect, chatgptRedirect])]),
-  application_type: z.literal("web").optional(),
+  redirect_uris: z.tuple([z.string()]),
+  application_type: z.enum(["web", "native"]).optional(),
   response_types: z.tuple([z.literal("code")]),
   grant_types: z
     .array(z.enum(["authorization_code", "refresh_token"]))
@@ -106,13 +120,21 @@ const registrationMetadata = z.object({
     .optional(),
 });
 
-export async function registeredClientLabel(clientId: unknown) {
+export async function registeredClientDetails(clientId: unknown) {
   if (typeof clientId !== "string") return undefined;
   const redirectUris = (await oauthProvider().Client.find(clientId))
     ?.redirectUris;
   if (redirectUris?.length !== 1) return undefined;
   // The provider can only load a per-app callback from a fixed registration.
-  return clientLabel(redirectUris[0], true);
+  const redirect = redirectUris[0];
+  const address = loopbackAddress(redirect);
+  if (address) return { label: loopbackClientLabel, loopbackAddress: address };
+  const label = clientLabel(redirect, true);
+  if (label) return { label };
+}
+
+export async function registeredClientLabel(clientId: unknown) {
+  return (await registeredClientDetails(clientId))?.label;
 }
 
 export function oauthProvider() {
@@ -133,7 +155,14 @@ export function oauthProvider() {
       validator(ctx, _key, _value, metadata) {
         if (ctx?.oidc.route !== "registration") return;
         const parsed = registrationMetadata.safeParse(metadata);
-        if (!parsed.success)
+        const redirect = parsed.data?.redirect_uris[0];
+        const label = redirect && registrationLabel(redirect);
+        if (
+          !parsed.success ||
+          !label ||
+          (parsed.data.application_type === "native" &&
+            label !== loopbackClientLabel)
+        )
           throw new errors.InvalidClientMetadata(
             "Unsupported MCP client metadata",
           );
@@ -150,7 +179,9 @@ export function oauthProvider() {
           client_id_issued_at,
           client_secret,
           client_secret_expires_at,
-          client_name: clientLabel(parsed.data.redirect_uris[0]),
+          client_name: label,
+          // oidc-provider ignores loopback port differences for native clients.
+          application_type: "web",
           scope: clientScope,
           grant_types: ["authorization_code", "refresh_token"],
         });

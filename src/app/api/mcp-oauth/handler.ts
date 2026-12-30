@@ -11,7 +11,12 @@ import {
   writeScope,
 } from "./write-domains";
 import { ipBucket, requestAllowed } from "./rate-limit";
-import { oauthProvider, registeredClientLabel, resourceUrl } from "./provider";
+import {
+  oauthProvider,
+  registeredClientDetails,
+  registeredClientLabel,
+  resourceUrl,
+} from "./provider";
 import {
   atomic,
   database,
@@ -98,8 +103,9 @@ async function interaction(req: NextApiRequest, res: NextApiResponse) {
   )
     return res.status(403).end();
   const clientId = details.params.client_id;
-  const label = await registeredClientLabel(clientId);
-  if (typeof clientId !== "string" || !label) return res.status(403).end();
+  if (typeof clientId !== "string") return res.status(403).end();
+  const client = await registeredClientDetails(clientId);
+  if (!client) return res.status(403).end();
   const requested = requestedWrites(String(details.params.scope ?? ""));
   const writes = requested.length
     ? (await availableWrites()).filter((domain) => requested.includes(domain))
@@ -120,7 +126,8 @@ async function interaction(req: NextApiRequest, res: NextApiResponse) {
     }
     return res.json({
       uid: details.uid,
-      client: label,
+      client: client.label,
+      loopbackAddress: client.loopbackAddress,
       account: identity.label,
       requestedAt: details.iat ? details.iat * 1000 : null,
       ...(writes.length ? { writes } : {}),

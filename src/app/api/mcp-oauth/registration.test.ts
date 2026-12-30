@@ -86,6 +86,9 @@ vi.mock("@/shared/config", () => ({
 
 const claude = "https://claude.ai/api/mcp/auth_callback";
 const chatgpt = "https://chatgpt.com/connector_platform_oauth_redirect";
+const claudeCode = "http://localhost:3210/callback";
+const codex = "http://127.0.0.1:65535/callback";
+const loopbackLabel = "로컬 앱 (이름 미확인)";
 const origin = "https://mcp.example.invalid";
 afterEach(() => vi.unstubAllEnvs());
 
@@ -104,7 +107,8 @@ it("validates DCR callbacks and carries the MCP challenge through consent and to
   vi.stubEnv("MCP_OAUTH_JWKS", JSON.stringify({ keys: [jwk] }));
   vi.stubEnv("MCP_OAUTH_CLIENTS", undefined);
   vi.stubEnv("MCP_OAUTH_COOKIE_KEY", "fixture-cookie-key".repeat(3));
-  const { oauthProvider, registeredClientLabel } = await import("./provider");
+  const { oauthProvider, registeredClientDetails, registeredClientLabel } =
+    await import("./provider");
   const { mcpOAuthHandler } = await import("./handler");
   const { oauthMcp, protectedResource } = await import("./resource");
   const mount = "/api/mcp-oauth";
@@ -155,21 +159,36 @@ it("validates DCR callbacks and carries the MCP challenge through consent and to
     for (const [redirect, label] of [
       [claude, "Claude"],
       [chatgpt, "ChatGPT"],
+      [claudeCode, loopbackLabel],
+      [codex, loopbackLabel],
     ]) {
       const response = await register([redirect], {
         sector_identifier_uri: "https://must-not-fetch.example.invalid/",
+        ...(label === loopbackLabel
+          ? {
+              application_type: "native",
+              client_name: redirect === codex ? "Codex" : "Claude Code",
+            }
+          : {}),
       });
       expect(response.status).toBe(201);
       const result = await response.json();
       expect(result).toMatchObject({
         client_name: label,
         redirect_uris: [redirect],
+        application_type: "web",
         grant_types: ["authorization_code", "refresh_token"],
         scope: "kimjipsa:read offline_access",
       });
       expect(result).not.toHaveProperty("sector_identifier_uri");
       expect(result).not.toHaveProperty("registration_access_token");
       expect(await registeredClientLabel(result.client_id)).toBe(label);
+      expect(await registeredClientDetails(result.client_id)).toEqual({
+        label,
+        ...(label === loopbackLabel && {
+          loopbackAddress: new URL(redirect).host,
+        }),
+      });
       const params = new URLSearchParams({
         client_id: result.client_id,
         redirect_uri: redirect,
@@ -195,7 +214,21 @@ it("validates DCR callbacks and carries the MCP challenge through consent and to
     for (const redirects of [
       [claude, chatgpt],
       [claude + "?other=1"],
-      ["http://localhost:3210/callback"],
+      [claude, claudeCode],
+      [claudeCode, codex],
+      ["http://localhost/callback"],
+      ["http://localhost:0/callback"],
+      ["http://localhost:65536/callback"],
+      ["http://localhost.evil.invalid:3210/callback"],
+      ["http://localhost@evil.invalid:3210/callback"],
+      ["http://evil.invalid@localhost:3210/callback"],
+      ["http://127.1:3210/callback"],
+      ["http://127.0.0.2:3210/callback"],
+      ["http://[::1]:3210/callback"],
+      ["https://localhost:3210/callback"],
+      [claudeCode + "?other=1"],
+      [claudeCode + "#fragment"],
+      [claudeCode + "/other"],
       ["https://chatgpt.com/connector/oauth/another-id"],
     ]) {
       const response = await register(redirects);
@@ -221,7 +254,6 @@ it("validates DCR callbacks and carries the MCP challenge through consent and to
     const challenge = await oauthMcp(
       new Request(audience, {
         method: "POST",
-        headers: { Origin: "https://claude.ai" },
       }),
     );
     expect(challenge.status).toBe(401);
@@ -270,10 +302,15 @@ it("validates DCR callbacks and carries the MCP challenge through consent and to
 
     const current = oauthProvider();
     availableWrites.mockResolvedValue(["todo"]);
-    async function connect(writes: string[]) {
+    async function connect(
+      writes: string[],
+      client = { id: clientId, redirect: claude, label: "Claude" },
+    ) {
       const verifier = "w".repeat(43);
       const params = new URLSearchParams(allScopes);
       params.set("scope", scope);
+      params.set("client_id", client.id);
+      params.set("redirect_uri", client.redirect);
       const cookies = new Map<string, string>();
       async function navigate(path: string, init?: RequestInit) {
         const response = await fetch(base + path, {
@@ -306,7 +343,12 @@ it("validates DCR callbacks and carries the MCP challenge through consent and to
       });
       expect(consent.status).toBe(200);
       const details = await consent.json();
-      expect(details).toMatchObject({ client: "Claude", writes: ["todo"] });
+      expect(details).toMatchObject({ client: client.label, writes: ["todo"] });
+      if (client.redirect === codex) {
+        expect(details.loopbackAddress).toBe("127.0.0.1:65535");
+      } else {
+        expect(details).not.toHaveProperty("loopbackAddress");
+      }
       const approval = await navigate("/interaction", {
         method: "POST",
         headers: { origin, "content-type": "application/json" },
@@ -319,20 +361,30 @@ it("validates DCR callbacks and carries the MCP challenge through consent and to
       );
       expect(finish.status, await finish.text()).toBe(303);
       const redirect = new URL(finish.headers.get("location") ?? "");
-      expect(redirect.origin + redirect.pathname).toBe(claude);
+      expect(redirect.origin + redirect.pathname).toBe(client.redirect);
       const code = redirect.searchParams.get("code");
       expect(code).toBeTruthy();
-      const token = await fetch(base + "/token", {
-        method: "POST",
-        body: new URLSearchParams({
-          client_id: clientId,
-          grant_type: "authorization_code",
-          code: code ?? "",
-          code_verifier: verifier,
-          redirect_uri: claude,
-          resource: audience,
-        }),
-      });
+      function exchange(redirectUri: string) {
+        return fetch(base + "/token", {
+          method: "POST",
+          body: new URLSearchParams({
+            client_id: client.id,
+            grant_type: "authorization_code",
+            code: code ?? "",
+            code_verifier: verifier,
+            redirect_uri: redirectUri,
+            resource: audience,
+          }),
+        });
+      }
+      if (client.redirect === codex) {
+        const wrongPort = await exchange(codex.replace("65535", "65534"));
+        expect(wrongPort.status).toBe(400);
+        expect(await wrongPort.json()).toMatchObject({
+          error: "invalid_grant",
+        });
+      }
+      const token = await exchange(client.redirect);
       expect(token.status).toBe(200);
       return token.json();
     }
@@ -426,6 +478,34 @@ it("validates DCR callbacks and carries the MCP challenge through consent and to
       await new Promise<void>((resolve) => olderServer.close(() => resolve()));
       clients.delete(clientId);
     }
+
+    vi.stubEnv("MCP_OAUTH_WRITE_ENABLED", "true");
+    availableWrites.mockResolvedValue(["todo"]);
+    const cliRegistration = await register([codex], {
+      application_type: "native",
+      client_name: "Claude",
+      scope: scope + " offline_access",
+    });
+    expect(cliRegistration.status).toBe(201);
+    const cliClientId = (await cliRegistration.json()).client_id;
+    const mismatchedPort = new URLSearchParams(allScopes);
+    mismatchedPort.set("client_id", cliClientId);
+    mismatchedPort.set("redirect_uri", codex.replace("65535", "65534"));
+    const denied = await fetch(base + "/auth?" + mismatchedPort, {
+      redirect: "manual",
+    });
+    expect(denied.status).toBe(400);
+    expect(denied.headers.get("location")).toBeNull();
+    const cliToken = await connect(["todo"], {
+      id: cliClientId,
+      redirect: codex,
+      label: loopbackLabel,
+    });
+    expect(cliToken.scope).toBe("kimjipsa:read " + writeScope);
+    expect((await current.AccessToken.find(cliToken.access_token))?.aud).toBe(
+      audience,
+    );
+    clients.delete(cliClientId);
 
     requestAllowed.mockResolvedValueOnce(false);
     expect((await register([claude])).status).toBe(429);
