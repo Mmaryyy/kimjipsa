@@ -3,7 +3,7 @@ import "server-only";
 import { tz } from "@date-fns/tz";
 import { addDays, format, subYears } from "date-fns";
 import { z } from "zod";
-import { categoryColorSchema } from "@/shared/lib";
+import { categoryColorSchema, recurrenceSchema } from "@/shared/lib";
 
 // Raw mock JSON contracts stay in shared; entity input rules live in their own models.
 const inventoryItemSchema = z.object({
@@ -52,10 +52,7 @@ const familySchema = z.object({
 });
 
 const eventSchema = z.object({
-  recurrence: z
-    .enum(["daily", "weekly", "monthly", "yearly"])
-    .nullable()
-    .optional(),
+  recurrence: recurrenceSchema.nullable().optional(),
   recurrence_until: z.string().nullable().optional(),
   id: z.uuid(),
   owner_id: z.uuid().nullable(),

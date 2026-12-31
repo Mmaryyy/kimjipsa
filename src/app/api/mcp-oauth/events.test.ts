@@ -163,6 +163,28 @@ describe("CAL-02/04/14 BOT-10 MCP 일정 조회", () => {
     });
   });
 
+  it("CAL-14 음력 반복의 해당 연도 양력 회차만 반환하고 타인 개인 일정은 제외한다", async () => {
+    const series = {
+      ...event,
+      recurrence: "lunar_yearly:12-29",
+      start_date: "2027-02-05",
+      end_date: "2027-02-05",
+    };
+    const data = {
+      ...empty,
+      records: [series, { ...series, id: state, visibility: "private" }],
+    };
+    const items = await list(data, { start: "2028-01-01", end: "2028-02-29" });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      id,
+      start_date: "2028-01-25",
+      lunar_date: "12-29",
+      recurrence: "lunar_yearly",
+      url: origin + "/calendar?event=" + id + "~2028-01-25",
+    });
+  });
+
   it("빈 기간은 두 응답 모두 빈 배열을 포함한다", async () => {
     expect(await list(empty)).toEqual([]);
     expect(sql.mock.calls[0].slice(1)).toEqual(["grant", user, date, date]);
@@ -391,6 +413,12 @@ describe("BOT-07 CAL-01/05 MCP 일정 등록과 수정", () => {
       { name: "create_event", annotations: { readOnlyHint: false } },
       { name: "update_event", annotations: { readOnlyHint: false } },
     ]);
+    for (const tool of tools.slice(3)) {
+      expect(tool.inputSchema.properties.lunar_date.pattern).toBeTruthy();
+      expect(JSON.stringify(tool.inputSchema.properties.recurrence)).toContain(
+        "lunar_yearly",
+      );
+    }
     expect(await invoke("create_event", input)).toMatchObject({
       isError: true,
     });
@@ -433,6 +461,91 @@ describe("BOT-07 CAL-01/05 MCP 일정 등록과 수정", () => {
       });
     },
   );
+
+  it.each(["create_event", "update_event"])(
+    "%s에서 원래 음력과 첫 양력 날짜를 확인한 뒤 같은 요청으로 저장한다",
+    async (name) => {
+      const args = {
+        ...input,
+        recurrence: "lunar_yearly",
+        lunar_date: "12-29",
+        ...(name === "update_event"
+          ? { id, occurrence_date: date, scope: "following" }
+          : {}),
+      };
+      reply({
+        ...pending,
+        recurrence: "lunar_yearly:12-29",
+        start_date: "2027-02-05",
+        end_date: "2027-02-05",
+      });
+      const result = await invoke(name, args, {}, true);
+      expect(result.inputRequests.save.params.message).toContain(
+        "매년 음력 12월 29일",
+      );
+      expect(result.inputRequests.save.params.message).toContain("2027-02-05");
+      const command = sql.mock.calls[0][3];
+      expect(command).toMatchObject({
+        recurrence: "lunar_yearly:12-29",
+        start_date: "2027-02-05",
+      });
+      expect(command).not.toHaveProperty("lunar_date");
+      reply({ status: "saved", id, occurrence_date: "2027-02-05" });
+      const done = await invoke(
+        name,
+        args,
+        {
+          requestState: state,
+          inputResponses: {
+            save: { action: "accept", content: { confirm: true } },
+          },
+        },
+        true,
+      );
+      expect(done.structuredContent.status).toBe("saved");
+      expect(sql.mock.calls[1].slice(-3)).toEqual([command, state, true]);
+    },
+  );
+
+  it.each([
+    { recurrence: "lunar_yearly" },
+    { recurrence: "lunar_yearly", lunar_date: "13-01" },
+    { recurrence: "lunar_yearly", lunar_date: "12-31" },
+    { recurrence: "yearly", lunar_date: "12-29" },
+  ])("음력 월·일이 빠졌거나 잘못된 조합을 거부한다 (%j)", async (fields) => {
+    expect(
+      await invoke("create_event", { ...input, ...fields }, {}, true),
+    ).toMatchObject({ isError: true });
+    expect(sql).not.toHaveBeenCalled();
+  });
+
+  it("기존 매년 반복을 바꿀 때 원래 회차부터 음력 날짜를 찾고 단일 변경은 거절한다", async () => {
+    const args = {
+      id,
+      occurrence_date: "2027-05-01",
+      scope: "following",
+      recurrence: "lunar_yearly",
+      lunar_date: "04-23",
+    };
+    expect(
+      await invoke("update_event", { ...args, scope: "single" }, {}, true),
+    ).toMatchObject({ isError: true });
+    expect(sql).not.toHaveBeenCalled();
+    reply({
+      ...pending,
+      recurrence: "lunar_yearly:04-23",
+      start_date: "2027-05-28",
+      end_date: "2027-05-28",
+    });
+    await invoke("update_event", args, {}, true);
+    expect(sql.mock.calls[0][3]).toEqual({
+      id,
+      scope: "following",
+      occurrence_date: "2027-05-01",
+      start_date: "2027-05-28",
+      recurrence: "lunar_yearly:04-23",
+    });
+  });
 
   it("확인 취소 시 저장하지 않는다", async () => {
     reply({ status: "cancelled" });

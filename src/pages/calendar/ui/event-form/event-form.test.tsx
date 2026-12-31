@@ -57,6 +57,79 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 describe("CAL-01~03 SCN-CAL-1 일정 입력", () => {
+  it("CAL-14 반복일 휠에서 음력 날짜를 고르고 첫 양력 회차로 저장해요", async () => {
+    render(
+      <EventForm
+        event={{ ...event, startDate: "2027-02-04", endDate: "2027-02-04" }}
+        categories={categories}
+        onSaved={() => {}}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("반복"), {
+      target: { value: "lunar_yearly" },
+    });
+    const open = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "음력 반복일 12월 28일" }),
+      );
+    open();
+    fireEvent.keyDown(
+      await screen.findByRole("spinbutton", { name: "음력 일" }),
+      { key: "ArrowDown" },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "취소" }));
+    open();
+    fireEvent.keyDown(
+      await screen.findByRole("spinbutton", { name: "음력 일" }),
+      { key: "ArrowDown" },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "확인" }));
+    expect(
+      screen.getByRole("button", { name: "음력 반복일 12월 29일" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/양력 2027-02-05/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "저장하기" }));
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recurrence: "lunar_yearly:12-29",
+          startDate: "2027-02-05",
+          endDate: "2027-02-05",
+        }),
+      ),
+    );
+  });
+  it("CAL-14 양력 매년을 음력으로 바꾸면 이후 모든 일정에만 적용해요", async () => {
+    render(
+      <EventForm
+        event={{
+          ...event,
+          recurrence: "yearly",
+          startDate: "2027-02-05",
+          endDate: "2027-02-05",
+        }}
+        categories={categories}
+        onSaved={() => {}}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("반복"), {
+      target: { value: "lunar_yearly" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "저장하기" }));
+    await screen.findByRole("alertdialog");
+    expect(
+      screen.queryByRole("button", { name: "이 일정만" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "이후 모든 일정" }));
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recurrence: "lunar_yearly:12-29",
+          scope: "following",
+        }),
+      ),
+    );
+  });
   it.each(["single", "following"] as const)(
     "CAL-14 반복 일정은 범위를 선택한 뒤 저장해요 (%s)",
     async (scope) => {

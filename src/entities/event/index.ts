@@ -58,4 +58,15 @@ export {
   type ReminderOptionValue,
 } from "./model/reminder.constants";
 
-export { recurrenceOptions } from "./model/recurrence.constants";
+export {
+  recurrenceOptions,
+  recurrenceLabel,
+} from "./model/recurrence.constants";
+export {
+  lunarDatePart,
+  lunarMonthDay,
+  lunarRule,
+  nextLunarDate,
+} from "./lib/lunar.utils";
+export { alignLunarStart } from "./lib/recurrence.utils";
+export { LunarDateField } from "./ui/lunar-date-field";

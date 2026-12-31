@@ -7,9 +7,10 @@ import {
   differenceInCalendarYears,
   format,
 } from "date-fns";
-import { kstDate } from "./dday.utils";
-
-export type Recurrence = "daily" | "weekly" | "monthly" | "yearly";
+import { TZDate } from "@date-fns/tz";
+import type { Recurrence } from "@/shared/lib";
+import { lunarDatePart, lunarDates, nextLunarDate } from "./lunar.utils";
+export type { Recurrence };
 export type RecurringDates = {
   startDate: string;
   endDate: string;
@@ -21,8 +22,29 @@ type RecurrenceException<T> = {
   replacement: T | null;
 };
 
+// 회차는 시각과 무관한 한국 날짜다. 과거 한국 표준시 변경으로 자정이
+// 전날로 밀리지 않도록 날짜 계산은 정오를 기준으로 한다.
+function calendarDay(date: string) {
+  return new TZDate(`${date}T12:00:00+09:00`, "Asia/Seoul");
+}
+
 export function shiftDate(date: string, days: number) {
-  return format(addDays(kstDate(date), days), "yyyy-MM-dd");
+  return format(addDays(calendarDay(date), days), "yyyy-MM-dd");
+}
+
+/** Keep a single override on its chosen day. New series start on a real occurrence. */
+export function alignLunarStart<
+  T extends RecurringDates & { scope?: "single" | "following" },
+>(event: T): T {
+  const lunar = lunarDatePart(event.recurrence);
+  if (!lunar || event.scope === "single") return event;
+  const first = nextLunarDate(lunar, event.startDate);
+  if (!first || first === event.startDate) return event;
+  const duration = differenceInCalendarDays(
+    calendarDay(event.endDate),
+    calendarDay(event.startDate),
+  );
+  return { ...event, startDate: first, endDate: shiftDate(first, duration) };
 }
 
 export function isRecurrenceDate(event: RecurringDates, date: string) {
@@ -31,9 +53,11 @@ export function isRecurrenceDate(event: RecurringDates, date: string) {
     (event.recurrenceUntil && date > event.recurrenceUntil)
   )
     return false;
+  const lunar = lunarDatePart(event.recurrence);
+  if (lunar) return nextLunarDate(lunar, date) === date;
   const days = differenceInCalendarDays(
-    kstDate(date),
-    kstDate(event.startDate),
+    calendarDay(date),
+    calendarDay(event.startDate),
   );
   switch (event.recurrence) {
     case "daily":
@@ -54,8 +78,14 @@ function* recurrenceCandidates(
   first: string,
   end: string,
 ) {
-  const anchor = kstDate(event.startDate);
-  const lower = kstDate(first);
+  const lunar = lunarDatePart(event.recurrence);
+  if (lunar) {
+    const until = event.recurrenceUntil;
+    yield* lunarDates(lunar, first, until && until < end ? until : end);
+    return;
+  }
+  const anchor = calendarDay(event.startDate);
+  const lower = calendarDay(first);
   const kind = event.recurrence;
   let index =
     kind === "monthly"
@@ -97,8 +127,8 @@ export function expandRecurrence<T extends RecurringDates>(
   regularLimit = Infinity,
 ): (T & { originalDate: string })[] {
   const duration = differenceInCalendarDays(
-    kstDate(event.endDate),
-    kstDate(event.startDate),
+    calendarDay(event.endDate),
+    calendarDay(event.startDate),
   );
   const overrides = new Map(
     exceptions.map((exception) => [
@@ -109,7 +139,7 @@ export function expandRecurrence<T extends RecurringDates>(
   const result: (T & { originalDate: string })[] = [];
   const first = [event.startDate, shiftDate(start, -duration)].sort().at(-1)!;
   for (const date of recurrenceCandidates(event, first, end)) {
-    if (!isRecurrenceDate(event, date) || overrides.has(date)) continue;
+    if (overrides.has(date)) continue;
     result.push({
       ...event,
       startDate: date,

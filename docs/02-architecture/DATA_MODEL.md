@@ -77,7 +77,7 @@ DEC-009 ① 처리(2026-10-16 제안안 승인, 2026-10-21 P5a 구현): `push_su
 | `visibility` | `shared` / `private` | 기본 `shared` |
 | `owner_id` | 작성자 | private일 때 열람·수정 권한 기준. 공유→개인 전환은 작성자만 가능(2026-10-16 사용자 결정). 탈퇴 시 공유 일정은 null |
 | `kind` | `event` / `dday` | |
-| `recurrence` | `daily` / `weekly` / `monthly` / `yearly` | null은 반복 없음. 일반 일정만 허용 |
+| `recurrence` | `daily` / `weekly` / `monthly` / `yearly` / `lunar_yearly:MM-DD` | null은 반복 없음. 일반 일정만 허용 |
 | `recurrence_until` | 마지막 회차의 원래 날짜(포함) | null은 종료 없음. 반복 일정이면 시작일 이후 |
 | `external_id` | 구글 캘린더 연동용 | 쓰지 않음(CAL-15 범위 제외, 2026-10-30) |
 
@@ -112,6 +112,10 @@ DEC-009 ① 처리(2026-10-16 제안안 승인, 2026-10-21 P5a 구현): `push_su
 | `title`, `place`, `memo` | 변경한 제목·장소·메모 | 제목 필수, 장소·메모 기본 빈 문자열 |
 | `category_id` | 변경한 카테고리 | 같은 가정만 연결 |
 | `remind_before` | 변경한 알림 시점 | null 또는 10·30·60·1440분 |
+
+CAL-14 음력 반복은 일반 일정에 `lunar_yearly:MM-DD`로 원래 음력 월·일을 저장한다. 시작일은 입력한 양력 날짜를 포함해 처음 해당하는 양력 회차이며, 기간은 그대로 유지한다. 매년 평달에 한 번만 표시하고 30일이 없는 달은 29일로 처리한다. 이후 큰달에는 원래 30일로 돌아온다. 개별 예외의 `original_date`는 해당 회차의 양력 날짜다. 기존 양력 반복과 D-day는 자동 변경하지 않는다.
+
+지원 양력 범위는 1900-01-01부터 2100-12-31까지다. 앱과 DB는 연도별 설날과 월 길이 표를 공유한다. 음수는 직전 달의 윤달이다. 2050년 말까지는 [korean-lunar-calendar 0.4.0](https://github.com/usingsky/korean_lunar_calendar_js)의 한국 음력 변환값을 사용한다. 이후는 ICU Dangi 예측값이며 향후 공식 월력이 나오면 대조한다. 표 갱신 시 `lunar-years.constants.ts`와 DB의 `private.is_lunar_occurrence`를 함께 갱신하고 기존 회차의 예외를 확인한다.
 
 ‘이후 모든 일정’ 저장은 선택한 회차의 예외를 삭제한다(첫 회차에서 전체 수정할 때도 동일). 이후 예외는 원래 날짜에 보존하고, 분할하면 새 시리즈로 이동한다. 새 반복 규칙에 맞는 날짜의 예외만 표시된다. 날짜를 옮긴 회차에서 저장하면 폼의 시작일이 새 규칙의 기준일이 된다.
 

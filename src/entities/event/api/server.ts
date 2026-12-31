@@ -5,7 +5,7 @@ import { tz } from "@date-fns/tz";
 import { addYears, format } from "date-fns";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/shared/api";
-import { categoryColorSchema } from "@/shared/lib";
+import { categoryColorSchema, recurrenceSchema } from "@/shared/lib";
 import { ApiError } from "@/shared/api";
 import {
   mockContext,
@@ -18,12 +18,14 @@ import { filterEventForRequester } from "../lib/event-permissions.utils";
 import type { EventRecord } from "../lib/event-permissions.utils";
 import type { CalendarEvent, EventCategory } from "./type";
 import {
+  alignLunarStart,
   expandRecurrence,
   isRecurrenceDate,
   shiftDate,
   splitRecurrence,
 } from "../lib/recurrence.utils";
 import { kstDate } from "../lib/dday.utils";
+import { lunarDatePart, lunarLastDate } from "../lib/lunar.utils";
 import { occurrencesInRange } from "../lib/event-occurrences.utils";
 const errors = {
   unauthorized: [401, "로그인이 필요해요."],
@@ -63,10 +65,7 @@ const selection =
   "is_all_day, kind, recurrence, recurrence_until, " +
   "event_details(remind_before, title, place, memo, category_id, dday_style, celebrate_message)";
 const recordSchema = z.object({
-  recurrence: z
-    .enum(["daily", "weekly", "monthly", "yearly"])
-    .nullable()
-    .optional(),
+  recurrence: recurrenceSchema.nullable().optional(),
   recurrence_until: z.string().nullable().optional(),
   id: z.uuid(),
   owner_id: z.uuid().nullable(),
@@ -221,11 +220,14 @@ function expandEventRecords(
     );
     if (upcoming) {
       const today = format(new Date(), "yyyy-MM-dd", { in: tz("Asia/Seoul") });
+      const lastDate = lunarDatePart(event.recurrence)
+        ? lunarLastDate
+        : "9998-12-31";
       let horizon = end;
       while (
         occurrences.filter((entry) => entry.endDate > today).length < 10 &&
         (!event.recurrenceUntil || horizon < event.recurrenceUntil) &&
-        horizon < "9998-12-31"
+        horizon < lastDate
       ) {
         horizon = `${Math.min(9998, Number(horizon.slice(0, 4)) + 10)}-12-31`;
         const future = expandRecurrence(
@@ -241,7 +243,6 @@ function expandEventRecords(
             ),
           ).values(),
         ];
-        if (horizon === "9998-12-31") break;
       }
     }
     return occurrences.map((occurrence) => ({
@@ -448,7 +449,7 @@ export async function saveEvent(
   id: string | null = null,
   auth?: AuthContext,
 ) {
-  const event = eventSchema.parse(input);
+  const event = alignLunarStart(eventSchema.parse(input));
   const occurrence = id ? occurrenceIdSchema.parse(id) : null;
   id = occurrence?.id ?? null;
   const mock = await mockEventContext();

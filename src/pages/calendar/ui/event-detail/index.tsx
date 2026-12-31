@@ -5,7 +5,7 @@ import {
   useEventCategories,
   eventTimeLabel,
   reminderOptions,
-  recurrenceOptions,
+  recurrenceLabel,
   type ReminderOptionValue,
 } from "@/entities/event";
 import { getOptionLabel } from "@/shared/lib";
@@ -117,11 +117,7 @@ const EventDetail = ({
               <dd>
                 {event.data.kind === "dday"
                   ? "매년"
-                  : getOptionLabel(
-                      event.data.recurrence ?? "none",
-                      recurrenceOptions,
-                      "안 함",
-                    )}
+                  : recurrenceLabel(event.data.recurrence)}
               </dd>
             </div>
             <div>

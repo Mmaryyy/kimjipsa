@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { recurrenceSchema } from "@/shared/lib";
 import { addDays, format, parseISO } from "date-fns";
 import { tz } from "@date-fns/tz";
 
@@ -49,10 +50,7 @@ export const scheduleSnapshotSchema = z.object({
       endTime: z.string().nullable().optional(),
       isAllDay: z.boolean(),
       remindBefore: z.number().nullable(),
-      recurrence: z
-        .enum(["daily", "weekly", "monthly", "yearly"])
-        .nullable()
-        .optional(),
+      recurrence: recurrenceSchema.nullable().optional(),
       recurrenceUntil: z.string().nullable().optional(),
       originalDate: z.string().optional(),
       exceptions: z

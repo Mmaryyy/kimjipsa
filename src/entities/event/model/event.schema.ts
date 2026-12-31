@@ -1,6 +1,7 @@
-import { categoryColorSchema } from "@/shared/lib";
+import { categoryColorSchema, recurrenceSchema } from "@/shared/lib";
 import { z } from "zod";
 import { eventVisibility } from "./event.constants";
+import { lunarDatePart, nextLunarDate } from "../lib/lunar.utils";
 const date = z.iso.date({ error: "날짜를 확인해 주세요." });
 const time = z
   .string({ error: "시각을 확인해 주세요." })
@@ -8,10 +9,7 @@ const time = z
   .nullable();
 export const eventSchema = z
   .object({
-    recurrence: z
-      .enum(["daily", "weekly", "monthly", "yearly"])
-      .nullable()
-      .optional(),
+    recurrence: recurrenceSchema.nullable().optional(),
     scope: z.enum(["single", "following"]).optional(),
     remindBefore: z
       .union([
@@ -42,6 +40,18 @@ export const eventSchema = z
     isAllDay: z.boolean({ error: "종일 여부를 확인해 주세요." }),
   })
   .superRefine((event, context) => {
+    const lunar = lunarDatePart(event.recurrence);
+    if (
+      lunar &&
+      event.scope !== "single" &&
+      !nextLunarDate(lunar, event.startDate)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["recurrence"],
+        message: "음력 반복은 1900년부터 2100년 사이에 첫 일정이 있어야 해요.",
+      });
+    }
     if (event.kind === "dday" && event.recurrence) {
       context.addIssue({
         code: "custom",

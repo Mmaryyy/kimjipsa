@@ -7,15 +7,23 @@ import {
   type ServerContext,
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { eventSchema, recurrenceOptions } from "@/entities/event/index.server";
-import { getOptionLabel } from "@/shared/lib";
+import {
+  eventSchema,
+  recurrenceLabel,
+  lunarRule,
+  nextLunarDate,
+  alignLunarStart,
+} from "@/entities/event/index.server";
+import { lunarMonthDaySchema, solarRecurrenceSchema } from "@/shared/lib";
 import { database } from "./store";
 import { eventUrl, toolError, toolJson } from "./events";
 
 const fields = eventSchema.shape;
 const changes = z.strictObject({
   title: fields.title,
-  start_date: fields.startDate.describe("시작일 (Asia/Seoul, YYYY-MM-DD)"),
+  start_date: fields.startDate.describe(
+    "양력 시작일 (Asia/Seoul, YYYY-MM-DD). 음력 반복은 이 날부터 처음 돌아오는 음력 날짜에 시작합니다.",
+  ),
   end_date: fields.endDate
     .describe("마지막 날 포함. 등록 시 생략하면 시작일과 같습니다.")
     .optional(),
@@ -40,9 +48,20 @@ const changes = z.strictObject({
   place: fields.place.optional(),
   memo: fields.memo.optional(),
   remind_before: fields.remindBefore.removeDefault().optional(),
-  recurrence: fields.recurrence.describe("반복 간격, null로 반복 해제"),
+  recurrence: z
+    .enum([...solarRecurrenceSchema.options, "lunar_yearly"])
+    .nullable()
+    .optional()
+    .describe(
+      "반복 간격. 음력 생신은 lunar_yearly와 lunar_date를 함께 지정하세요. null로 반복 해제",
+    ),
+  lunar_date: lunarMonthDaySchema
+    .optional()
+    .describe(
+      "매년 음력 평달의 월·일 MM-DD. 예를 들어 음력 12월 29일은 12-29. 30일이 없는 달은 29일에 표시합니다.",
+    ),
 });
-const update = changes
+const updateFields = changes
   .partial()
   .extend({
     id: z.uuid().describe("list_events에서 확인한 일정 UUID"),
@@ -60,7 +79,46 @@ const update = changes
       Object.keys(patch).length > 1,
     "변경할 값과 반복 일정의 회차·수정 범위를 확인해 주세요.",
   );
-type Change = z.infer<typeof changes> | z.infer<typeof update>;
+type Change = z.infer<typeof changes> | z.infer<typeof updateFields>;
+
+function validLunarInput(input: Change) {
+  if (input.recurrence !== "lunar_yearly")
+    return input.lunar_date === undefined;
+  const first =
+    input.start_date ??
+    ("occurrence_date" in input ? input.occurrence_date : undefined);
+  return !!(
+    first &&
+    input.lunar_date &&
+    !("scope" in input && input.scope === "single") &&
+    (!input.end_date || input.end_date >= first) &&
+    nextLunarDate(input.lunar_date, first)
+  );
+}
+const lunarError =
+  "음력 반복은 양력 시작일과 음력 월·일을 확인해 주세요. 반복 규칙은 이후 모든 일정에 적용합니다.";
+const create = changes.refine(validLunarInput, lunarError);
+const update = updateFields.refine(validLunarInput, lunarError);
+
+function calendarCommand(input: Change) {
+  if (input.recurrence !== "lunar_yearly") return input;
+  const { lunar_date, ...command } = input;
+  const lower =
+    input.start_date ??
+    ("occurrence_date" in input ? input.occurrence_date : undefined);
+  if (!lower || !lunar_date) throw new Error(lunarError);
+  const aligned = alignLunarStart({
+    recurrence: lunarRule(lunar_date),
+    startDate: lower,
+    endDate: input.end_date ?? lower,
+  });
+  return {
+    ...command,
+    recurrence: aligned.recurrence,
+    start_date: aligned.startDate,
+    ...(input.end_date && { end_date: aligned.endDate }),
+  };
+}
 
 const preview = z.object({
   confirmation: z.uuid(),
@@ -98,9 +156,7 @@ function question(event: z.infer<typeof preview>, input: Change) {
     : `${event.start_date} ${event.start_time ?? "시각 미정"} ~ ${event.end_date} ${event.end_time ?? "시각 미정"} (한국 시간)`;
   const scope = "scope" in input ? input.scope : undefined;
   const interval =
-    event.kind === "dday"
-      ? "매년 D-day"
-      : getOptionLabel(event.recurrence, recurrenceOptions, "반복 없음");
+    event.kind === "dday" ? "매년 D-day" : recurrenceLabel(event.recurrence);
   return [
     event.previous_title === null
       ? "일정을 등록할까요?"
@@ -150,7 +206,7 @@ async function changeEvent(
       : null;
     const sql = database();
     const [row] = await sql`select mcp_oauth_private.change_event(
-      ${grant}, ${user}, ${sql.json(input)}, ${state ?? null}, ${approved}) as data`;
+      ${grant}, ${user}, ${sql.json(calendarCommand(input))}, ${state ?? null}, ${approved}) as data`;
     const result = row?.data;
     if (result?.status === "pending" && !state) {
       const pending = preview.parse(result);
@@ -195,8 +251,8 @@ export function registerEventChanges(
     "create_event",
     {
       description:
-        "연결 앱에서 확인한 뒤 우리 가정의 공유 일정 또는 내 개인 일정을 등록합니다.",
-      inputSchema: changes,
+        "연결 앱에서 확인한 뒤 우리 가정의 공유 일정 또는 내 개인 일정을 등록합니다. 음력 생신은 lunar_yearly와 lunar_date로 매년 반복할 수 있습니다.",
+      inputSchema: create,
       annotations: { ...annotations, destructiveHint: false },
     },
     (input, context) => changeEvent(grant, user, input, context),
@@ -205,7 +261,7 @@ export function registerEventChanges(
     "update_event",
     {
       description:
-        "연결 앱에서 확인한 뒤 공유 일정 또는 내 개인 일정을 수정합니다. 지정하지 않은 값은 유지합니다. 반복 일정은 회차와 범위를 지정하세요.",
+        "연결 앱에서 확인한 뒤 공유 일정 또는 내 개인 일정을 수정합니다. 지정하지 않은 값은 유지합니다. 반복 일정은 회차와 범위를 지정하세요. 음력으로 바꿀 때는 lunar_yearly와 lunar_date를 사용하세요.",
       inputSchema: update,
       annotations: { ...annotations, destructiveHint: true },
     },

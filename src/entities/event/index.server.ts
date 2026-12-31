@@ -12,7 +12,15 @@ export { listDdayDismissals, dismissDdayCard } from "./api/server";
 
 export { nextDday } from "./lib/dday.utils";
 export { eventSchema } from "./model/event.schema";
-export { recurrenceOptions } from "./model/recurrence.constants";
+export {
+  recurrenceOptions,
+  recurrenceLabel,
+} from "./model/recurrence.constants";
 export { mapAgentEvents, mcpEventOccurrences } from "./api/server";
 
-export { expandRecurrence, shiftDate } from "./lib/recurrence.utils";
+export {
+  alignLunarStart,
+  expandRecurrence,
+  shiftDate,
+} from "./lib/recurrence.utils";
+export { lunarDatePart, lunarRule, nextLunarDate } from "./lib/lunar.utils";

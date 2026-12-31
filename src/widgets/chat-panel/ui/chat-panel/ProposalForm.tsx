@@ -4,6 +4,10 @@ import type { AgentAction } from "@/entities/chat-message";
 import {
   eventVisibility,
   recurrenceOptions,
+  LunarDateField,
+  lunarRule,
+  lunarMonthDay,
+  lunarDatePart,
   reminderOptions,
   useEventCategories,
 } from "@/entities/event";
@@ -16,7 +20,7 @@ import {
   taskStatusLabels,
   useProject,
 } from "@/entities/project";
-import { cn } from "@/shared/lib";
+import { cn, recurrenceSchema } from "@/shared/lib";
 import { Button, Input, QuantityStepper, Select, Text } from "@/shared/ui";
 import { DateTimeInput } from "@/shared/ui/date-time-input";
 import { chatProposalChoiceStyles } from "./chat-panel.variants";
@@ -81,6 +85,9 @@ const ProposalFields = ({ fields, event = false, onChange }: FieldsProps) => {
   const categories = useEventCategories();
   const update = (key: string, value: Value) =>
     onChange({ ...fields, [key]: value });
+  const lunar = lunarDatePart(
+    recurrenceSchema.safeParse(fields.recurrence).data,
+  );
   const options: Record<string, readonly Option[]> = {
     visibility: Object.entries(eventVisibility).map(([value, label]) => ({
       value,
@@ -247,6 +254,33 @@ const ProposalFields = ({ fields, event = false, onChange }: FieldsProps) => {
         )
           return null;
         if (fields.mode === "quantity" && key === "status") return null;
+        if (key === "recurrence") {
+          const start = textValue(fields.startDate);
+          return (
+            <div key={key} className="space-y-1">
+              <ProposalChoices
+                label={labels[key]}
+                value={lunar ? "lunar_yearly" : value}
+                options={options[key]}
+                onChange={(next) =>
+                  update(
+                    key,
+                    next === "lunar_yearly"
+                      ? lunarRule(lunar ?? lunarMonthDay(start) ?? "01-01")
+                      : next,
+                  )
+                }
+              />
+              {lunar && (
+                <LunarDateField
+                  start={start}
+                  lunar={lunar}
+                  onChange={(day) => update(key, lunarRule(day))}
+                />
+              )}
+            </div>
+          );
+        }
         if (options[key])
           return (
             <ProposalChoices

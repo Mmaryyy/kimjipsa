@@ -11,6 +11,7 @@ declare
   other_category uuid;
   shared_id uuid;
   private_id uuid;
+  lunar_id uuid;
   partner_id uuid;
   foreign_id uuid;
   pending uuid;
@@ -126,6 +127,40 @@ begin
   end if;
   if not exists (select from public.event_exception_details d where d.event_id=partner_id
       and d.original_date='2027-01-06' and d.title='이번만') then raise exception 'Missing exception'; end if;
+  set local role kimjipsa_mcp_oauth;
+  -- CAL-14. Keep the nominal lunar day, but address the series by actual solar occurrences.
+  patch := '{"title":"음력 생일","visibility":"private","start_date":"2027-02-05","recurrence":"lunar_yearly:12-29"}';
+  if mcp_oauth_private.change_event('author',author,patch || '{"start_date":"2027-02-06"}',null,null)->>'status' is distinct from 'invalid'
+    or mcp_oauth_private.change_event('author',author,patch || '{"recurrence":"lunar_yearly:12-31"}',null,null)->>'status' is distinct from 'invalid' then
+    raise exception 'CAL-14 invalid lunar date accepted';
+  end if;
+  pending := (mcp_oauth_private.change_event('author',author,patch,null,null)->>'confirmation')::uuid;
+  lunar_id := (mcp_oauth_private.change_event('author',author,patch,pending,true)->>'id')::uuid;
+  if lunar_id is null or mcp_oauth_private.list_events('partner',partner,'2028-01-25','2028-01-25')::text like '%음력 생일%' then
+    raise exception 'CAL-14 / SCN-CAL-4 private lunar birthday';
+  end if;
+  patch := jsonb_build_object('id',lunar_id,'scope','single','occurrence_date','2028-01-25','start_date','2028-01-26');
+  if mcp_oauth_private.change_event('author',author,patch || '{"occurrence_date":"2028-02-05"}',null,null)->>'status' is distinct from 'invalid' then
+    raise exception 'CAL-14 Gregorian anniversary mistaken for a lunar occurrence';
+  end if;
+  pending := (mcp_oauth_private.change_event('author',author,patch,null,null)->>'confirmation')::uuid;
+  if mcp_oauth_private.change_event('author',author,patch,pending,true)->>'occurrence_date' is distinct from '2028-01-25' then
+    raise exception 'CAL-14 lunar single edit';
+  end if;
+  reset role;
+  if not private.is_lunar_occurrence('lunar_yearly:01-30','2027-03-07')
+    or not private.is_lunar_occurrence('lunar_yearly:01-30','2029-03-14')
+    or private.is_lunar_occurrence('lunar_yearly:05-04','2028-06-26')
+    or not private.is_lunar_occurrence('lunar_yearly:05-04','2028-05-27') then
+    raise exception 'CAL-14 leap month or 30th day mismatch';
+  end if;
+  perform set_config('request.jwt.claim.sub',author::text,true);
+  perform public.delete_event(lunar_id,'2029-02-12','single');
+  if not exists (select from public.event_exceptions where event_id=lunar_id and original_date='2029-02-12' and cancelled)
+    or not exists (select from public.event_exceptions where event_id=lunar_id and original_date='2028-01-25' and start_date='2028-01-26') then
+    raise exception 'CAL-14 lost lunar exception';
+  end if;
+  perform set_config('request.jwt.claim.sub','',true);
   set local role kimjipsa_mcp_oauth;
   pending := (mcp_oauth_private.change_event('author',author,draft,null,null)->>'confirmation')::uuid;
   reset role;

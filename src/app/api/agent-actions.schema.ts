@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { eventSchema } from "@/entities/event/index.server";
+import { alignLunarStart, eventSchema } from "@/entities/event/index.server";
 import { cartCommandSchema } from "@/entities/cart-item/index.server";
 import { inventoryInputSchema } from "@/entities/inventory-item/index.server";
 import { expenseFields, taskInput } from "@/entities/project/index.server";
@@ -59,7 +59,7 @@ const eventCommand = z.object({
       memo: event.memo ?? "",
       celebrateMessage: event.celebrateMessage ?? "",
     };
-  }, eventSchema),
+  }, eventSchema.transform(alignLunarStart)),
 });
 const projectDateFields = {
   project: ["starts_on", "target_on"],

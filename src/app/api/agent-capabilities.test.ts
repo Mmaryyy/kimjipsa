@@ -288,6 +288,20 @@ const eventAction = (overrides: Record<string, unknown> = {}) => [
     },
   },
 ];
+it("BOT-07 CAL-14 음력 생일을 확인할 때 첫 양력 회차와 원래 음력 월·일을 보존해요", () => {
+  const [action] = parseAgentActions(
+    eventAction({
+      recurrence: "lunar_yearly:12-29",
+      startDate: "2026-12-31",
+      endDate: "2026-12-31",
+    }),
+  );
+  expect(action.payload.event).toMatchObject({
+    recurrence: "lunar_yearly:12-29",
+    startDate: "2027-02-05",
+    endDate: "2027-02-05",
+  });
+});
 it.each([{}, { place: null, memo: null, celebrateMessage: null }])(
   "BOT-07 장소·메모 생략과 null을 agent 경로에서만 허용해요",
   (fields) => {

@@ -1,7 +1,10 @@
 import "server-only";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { mcpEventOccurrences } from "@/entities/event/index.server";
+import {
+  lunarDatePart,
+  mcpEventOccurrences,
+} from "@/entities/event/index.server";
 import { eventRoutes } from "@/shared/config";
 import { categoryColorHex, type CategoryColor } from "@/shared/lib";
 import { readOnlyAnnotations } from "../mcp-read";
@@ -75,6 +78,7 @@ function eventPage(
     user,
     range,
   )) {
+    const lunar = lunarDatePart(event.recurrence);
     const item = {
       id: event.seriesId ?? event.id,
       title,
@@ -89,6 +93,7 @@ function eventPage(
       starred: false,
       visibility: event.visibility,
       url: eventUrl(event.id),
+      ...(lunar && { recurrence: "lunar_yearly", lunar_date: lunar }),
     };
     const json = JSON.stringify(item);
     remaining -=

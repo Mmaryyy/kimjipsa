@@ -7,7 +7,7 @@ import {
   type CalendarEvent,
   type EventCategory,
   reminderOptions,
-  recurrenceOptions,
+  alignLunarStart,
 } from "@/entities/event";
 import type { Todo, TodoFields } from "@/entities/todo";
 import {
@@ -28,6 +28,7 @@ import {
 import { useEventEditor } from "../../model/use-event-editor";
 import { DateTimeInput, defaultDateRange } from "@/shared/ui/date-time-input";
 import { EventDateFields } from "../event-date-fields";
+import EventRecurrence from "./Recurrence";
 const Field = FormField<EventFormInput>;
 const kindOptions = [
   { value: "event", label: "일정" },
@@ -170,7 +171,7 @@ const EventForm = ({
           await onSaveTodo(input.item);
           onSaved();
         } else {
-          await onSave(input);
+          await onSave(alignLunarStart(input));
         }
         return true;
       } catch (error) {
@@ -197,7 +198,8 @@ const EventForm = ({
             : "변경할 반복 일정의 범위를 선택해 주세요.",
         destructive: false,
         confirmLabel: "이후 모든 일정",
-        onConfirm: () => onSave({ ...input, scope: "following" }),
+        onConfirm: () =>
+          onSave(alignLunarStart({ ...input, scope: "following" })),
         secondaryAction:
           input.recurrence === event.recurrence && input.kind === "event"
             ? {
@@ -351,18 +353,7 @@ const EventForm = ({
                   시각을 정하지 않았다면 시간 미정을 켜 주세요.
                 </Text>
               )}
-              {kind !== "dday" && (
-                <Field
-                  name="recurrence"
-                  label="반복"
-                  type="select"
-                  noneLabel="안 함"
-                  options={recurrenceOptions.filter(
-                    (option) => option.value !== "none",
-                  )}
-                  inputProps={{ "data-od-id": "f-recurrence" }}
-                />
-              )}
+              {kind !== "dday" && <EventRecurrence />}
               <Field
                 name="remindBefore"
                 label="알림"
